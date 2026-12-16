@@ -17,10 +17,42 @@ class Database extends Config
     /**
      * Lets you choose which connection group to use if no other is specified.
      */
-    public string $defaultGroup = 'soporte';
+    public string $defaultGroup = 'viacomunicativa';
 
     /**
-     * The default database connection (alias of soporte).
+     * Dedicated database connection for the ViaComunicativa app.
+     *
+     * @var array<string, mixed>
+     */
+    public array $viacomunicativa = [
+        'DSN'          => '',
+        'hostname'     => '127.0.0.1',
+        'username'     => 'viacomunicativa',
+        'password'     => 'viacomunicativa_2026',
+        'database'     => 'viacomunicativa',
+        'DBDriver'     => 'MySQLi',
+        'DBPrefix'     => '',
+        'pConnect'     => false,
+        'DBDebug'      => true,
+        'charset'      => 'utf8mb4',
+        'DBCollat'     => 'utf8mb4_general_ci',
+        'swapPre'      => '',
+        'encrypt'      => false,
+        'compress'     => false,
+        'strictOn'     => false,
+        'failover'     => [],
+        'port'         => 3307,
+        'numberNative' => false,
+        'foundRows'    => false,
+        'dateFormat'   => [
+            'date'     => 'Y-m-d',
+            'datetime' => 'Y-m-d H:i:s',
+            'time'     => 'H:i:s',
+        ],
+    ];
+
+    /**
+     * Alias of the dedicated connection so models using the default group work.
      *
      * @var array<string, mixed>
      */
@@ -29,71 +61,7 @@ class Database extends Config
         'hostname'     => '127.0.0.1',
         'username'     => 'viacomunicativa',
         'password'     => 'viacomunicativa_2026',
-        'database'     => 'jgjvvtcu_soporte',
-        'DBDriver'     => 'MySQLi',
-        'DBPrefix'     => '',
-        'pConnect'     => false,
-        'DBDebug'      => true,
-        'charset'      => 'utf8mb4',
-        'DBCollat'     => 'utf8mb4_general_ci',
-        'swapPre'      => '',
-        'encrypt'      => false,
-        'compress'     => false,
-        'strictOn'     => false,
-        'failover'     => [],
-        'port'         => 3307,
-        'numberNative' => false,
-        'foundRows'    => false,
-        'dateFormat'   => [
-            'date'     => 'Y-m-d',
-            'datetime' => 'Y-m-d H:i:s',
-            'time'     => 'H:i:s',
-        ],
-    ];
-
-    /**
-     * Sistema database connection (domains, clients, billing).
-     *
-     * @var array<string, mixed>
-     */
-    public array $sistema = [
-        'DSN'          => '',
-        'hostname'     => '127.0.0.1',
-        'username'     => 'viacomunicativa',
-        'password'     => 'viacomunicativa_2026',
-        'database'     => 'jgjvvtcu_sistema',
-        'DBDriver'     => 'MySQLi',
-        'DBPrefix'     => '',
-        'pConnect'     => false,
-        'DBDebug'      => true,
-        'charset'      => 'utf8mb4',
-        'DBCollat'     => 'utf8mb4_general_ci',
-        'swapPre'      => '',
-        'encrypt'      => false,
-        'compress'     => false,
-        'strictOn'     => false,
-        'failover'     => [],
-        'port'         => 3307,
-        'numberNative' => false,
-        'foundRows'    => false,
-        'dateFormat'   => [
-            'date'     => 'Y-m-d',
-            'datetime' => 'Y-m-d H:i:s',
-            'time'     => 'H:i:s',
-        ],
-    ];
-
-    /**
-     * Soporte database connection (call center updates, messages, monitoring).
-     *
-     * @var array<string, mixed>
-     */
-    public array $soporte = [
-        'DSN'          => '',
-        'hostname'     => '127.0.0.1',
-        'username'     => 'viacomunicativa',
-        'password'     => 'viacomunicativa_2026',
-        'database'     => 'jgjvvtcu_soporte',
+        'database'     => 'viacomunicativa',
         'DBDriver'     => 'MySQLi',
         'DBPrefix'     => '',
         'pConnect'     => false,

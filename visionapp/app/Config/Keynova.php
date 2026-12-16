@@ -15,6 +15,9 @@ class Keynova extends BaseConfig
     public int $otpRateLimitMax           = 3;
     public int $otpRateLimitWindowMinutes = 10;
 
+    public int $passwordMaxAttempts = 5;
+    public int $passwordLockMinutes  = 15;
+
     public string $whatsappDriver = 'log';
 
     public string $metaPhoneNumberId = '';

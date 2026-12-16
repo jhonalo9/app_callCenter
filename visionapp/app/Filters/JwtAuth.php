@@ -32,9 +32,22 @@ class JwtAuth implements FilterInterface
             return $this->unauthorized('Token inválido o expirado.');
         }
 
+        $path = trim($request->getUri()->getPath(), '/');
+        if ($payload['must_change_password'] && ! str_ends_with($path, 'api/auth/change-password')) {
+            return service('response')
+                ->setStatusCode(403)
+                ->setJSON([
+                    'ok'      => false,
+                    'message' => 'Debes cambiar tu contraseña antes de continuar.',
+                ]);
+        }
+
         $context = [
-            'email'      => $payload['email'],
-            'domain_ids' => $payload['domain_ids'],
+            'email'                => $payload['email'],
+            'identifier'           => $payload['identifier'],
+            'account_id'           => $payload['account_id'],
+            'domain_ids'           => $payload['domain_ids'],
+            'must_change_password' => $payload['must_change_password'],
         ];
 
         AuthContext::set($context);

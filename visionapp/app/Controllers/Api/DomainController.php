@@ -18,7 +18,7 @@ class DomainController extends BaseController
         }
 
         $domainIds = array_values(array_unique(array_filter(array_map(
-            static fn ($domain) => strtolower(trim((string) $domain)),
+            fn ($domain) => $this->normalizeDomainKey((string) $domain),
             $auth['domain_ids']
         ))));
 
@@ -29,164 +29,175 @@ class DomainController extends BaseController
             ]);
         }
 
-        $soporte = Database::connect('soporte');
-        $sistema = Database::connect('sistema');
+        $db = Database::connect('viacomunicativa');
         $placeholders = implode(',', array_fill(0, count($domainIds), '?'));
 
-        $updateRows = $soporte->query(
-            "SELECT id, domain, phone, email, domain_provider, provider, execution_date, expiration_date,
-                    notes, category, created_at
-             FROM updates
-             WHERE category = 'client'
-               AND LOWER(TRIM(domain)) IN ({$placeholders})",
+        $siteRows = $db->query(
+            "SELECT id, domain_key, domain_name, client_name, status, online,
+                    registration_date, expiration_date, auto_renew, price,
+                    maintenance_status, hosting_info, provider, registrar,
+                    dns_servers, plugins, licenses, corporate_emails, emails,
+                    phone, update_phone, contact_email, domain_notes, update_notes,
+                    execution_date, last_contact_at, created_at, updated_at
+             FROM sites
+             WHERE domain_key IN ({$placeholders})
+             ORDER BY id",
             $domainIds
         )->getResultArray();
 
-        $domainRows = $sistema->query(
-            "SELECT id, client_name, domain_name, registration_date, expiration_date, auto_renew, status,
-                    price, hosting_info, dns_servers, notes, plugins, licenses, maintenance_status,
-                    corporate_emails, emails, phone, created_at, updated_at
-             FROM domains
-             WHERE LOWER(TRIM(domain_name)) IN ({$placeholders})",
-            $domainIds
-        )->getResultArray();
+        $siteIds = array_values(array_map('intval', array_column($siteRows, 'id')));
+        $servicesBySite = [];
+        $monitoringBySite = [];
+        $cpanelBySite = [];
+        $accountId = (int) ($auth['account_id'] ?? 0);
 
-        $logRows = $soporte->query(
-            "SELECT LOWER(TRIM(domain)) AS domain_key, MAX(created_at) AS last_contact
-             FROM message_logs
-             WHERE channel = 'whatsapp'
-               AND LOWER(TRIM(domain)) IN ({$placeholders})
-             GROUP BY LOWER(TRIM(domain))",
-            $domainIds
-        )->getResultArray();
+        if ($siteIds !== []) {
+            $sitePlaceholders = implode(',', array_fill(0, count($siteIds), '?'));
 
-        $monitorRows = $soporte->query(
-            "SELECT domain, last_checked_at, last_status, last_http_code, last_error,
-                    consecutive_failures, last_notified_status, updated_at
-             FROM website_monitoring
-             WHERE LOWER(TRIM(domain)) IN ({$placeholders})",
-            $domainIds
-        )->getResultArray();
+            $serviceRows = $db->query(
+                "SELECT site_id, name, detail, active
+                 FROM site_services
+                 WHERE site_id IN ({$sitePlaceholders})
+                 ORDER BY site_id, sort_order, id",
+                $siteIds
+            )->getResultArray();
 
-        $updatesByDomain = [];
-        foreach ($updateRows as $row) {
-            $key = strtolower(trim((string) $row['domain']));
-            if (! isset($updatesByDomain[$key])) {
-                $updatesByDomain[$key] = $row;
+            foreach ($serviceRows as $row) {
+                $siteId = (int) $row['site_id'];
+                $servicesBySite[$siteId][] = [
+                    'name'   => (string) ($row['name'] ?? ''),
+                    'detail' => (string) ($row['detail'] ?? ''),
+                    'active' => (bool) ($row['active'] ?? true),
+                ];
+            }
+
+            $monitorRows = $db->query(
+                "SELECT site_id, status, last_checked_at, http_code, error,
+                        consecutive_failures, last_notified_status, updated_at
+                 FROM site_monitoring
+                 WHERE site_id IN ({$sitePlaceholders})",
+                $siteIds
+            )->getResultArray();
+
+            foreach ($monitorRows as $row) {
+                $monitoringBySite[(int) $row['site_id']] = $row;
+            }
+
+            if ($accountId > 0) {
+                $cpanelRows = $db->query(
+                    "SELECT ccs.site_id, cc.id, cc.label, cc.host, cc.port, cc.username,
+                            cc.credential_type, cc.last_status, cc.last_error, cc.last_checked_at, cc.last_synced_at,
+                            cc.snapshot_json
+                     FROM cpanel_connection_sites ccs
+                     INNER JOIN cpanel_connections cc ON cc.id = ccs.connection_id
+                     WHERE ccs.site_id IN ({$sitePlaceholders})
+                       AND cc.account_id = ?
+                       AND cc.is_active = 1
+                     ORDER BY (cc.last_synced_at IS NULL) ASC, cc.last_synced_at DESC, cc.id DESC",
+                    array_merge($siteIds, [$accountId])
+                )->getResultArray();
+
+                foreach ($cpanelRows as $row) {
+                    $siteId = (int) $row['site_id'];
+                    if (isset($cpanelBySite[$siteId])) {
+                        continue;
+                    }
+
+                    $snapshot = json_decode((string) ($row['snapshot_json'] ?? ''), true);
+                    if (! is_array($snapshot)) {
+                        $snapshot = [];
+                    }
+
+                    $cpanelBySite[$siteId] = [
+                        'connection_id'   => (int) $row['id'],
+                        'label'           => (string) ($row['label'] ?? ''),
+                        'host'            => (string) ($row['host'] ?? ''),
+                        'port'            => (int) ($row['port'] ?? 2083),
+                        'username'         => (string) ($row['username'] ?? ''),
+                        'credential_type'  => (string) ($row['credential_type'] ?? 'cpanel_token'),
+                        'status'          => $row['last_status'] ?? null,
+                        'error'           => $row['last_error'] ?? null,
+                        'last_checked_at' => $row['last_checked_at'] ?? null,
+                        'last_synced_at'  => $row['last_synced_at'] ?? null,
+                        'primary_domain'  => $snapshot['primary_domain'] ?? null,
+                        'domains'         => is_array($snapshot['domains'] ?? null) ? $snapshot['domains'] : [],
+                        'emails'          => is_array($snapshot['emails'] ?? null) ? $snapshot['emails'] : [],
+                        'ssl'             => is_array($snapshot['ssl'] ?? null) ? $snapshot['ssl'] : [],
+                        'quota'           => is_array($snapshot['quota'] ?? null) ? $snapshot['quota'] : null,
+                        'sync_errors'     => is_array($snapshot['errors'] ?? null) ? $snapshot['errors'] : [],
+                    ];
+                }
             }
         }
 
-        $domainsByDomain = [];
-        foreach ($domainRows as $row) {
-            $key = strtolower(trim((string) $row['domain_name']));
-            if (! isset($domainsByDomain[$key])) {
-                $domainsByDomain[$key] = $row;
+        $sitesByKey = [];
+        foreach ($siteRows as $row) {
+            $key = $this->normalizeDomainKey((string) ($row['domain_key'] ?? $row['domain_name'] ?? ''));
+            if ($key !== null && $key !== '') {
+                $sitesByKey[$key] = $row;
             }
-        }
-
-        $lastContactByDomain = [];
-        foreach ($logRows as $row) {
-            $lastContactByDomain[strtolower(trim((string) $row['domain_key']))] = $row['last_contact'];
-        }
-
-        $monitoringByDomain = [];
-        foreach ($monitorRows as $row) {
-            $monitoringByDomain[strtolower(trim((string) $row['domain']))] = $row;
         }
 
         $result = [];
 
         foreach ($domainIds as $key) {
-            $update = $updatesByDomain[$key] ?? null;
-            $domain = $domainsByDomain[$key] ?? null;
-
-            if ($update === null && $domain === null) {
+            $site = $sitesByKey[$key] ?? null;
+            if ($site === null) {
                 continue;
             }
 
-            $status      = $domain['status'] ?? null;
-            $online      = $status === 'activo';
-            $expiration  = ! empty($update['expiration_date'])
-                ? $update['expiration_date']
-                : ($domain['expiration_date'] ?? null);
+            $siteId      = (int) $site['id'];
+            $online      = (bool) $site['online'];
+            $clientName  = trim((string) ($site['client_name'] ?? ''));
+            $services    = $servicesBySite[$siteId] ?? [];
+            $monitoring  = $monitoringBySite[$siteId] ?? null;
 
-            $services = [
-                [
+            if ($services === []) {
+                $services[] = [
                     'name'   => 'Dominio',
-                    'detail' => $domain['domain_name'] ?? $update['domain'] ?? $key,
+                    'detail' => (string) ($site['domain_name'] ?? $key),
                     'active' => $online,
-                ],
-            ];
-
-            $hostingDetail = trim((string) ($domain['hosting_info'] ?? ''));
-            if ($hostingDetail === '' && ! empty($update['provider'])) {
-                $hostingDetail = trim((string) $update['provider']);
-            }
-            if ($hostingDetail !== '') {
-                $services[] = [
-                    'name'   => 'Hosting',
-                    'detail' => $hostingDetail,
-                    'active' => true,
                 ];
             }
-
-            if (! empty($domain['plugins'])) {
-                $services[] = [
-                    'name'   => 'Plugins',
-                    'detail' => trim((string) $domain['plugins']),
-                    'active' => true,
-                ];
-            }
-
-            if (! empty($domain['corporate_emails'])) {
-                $services[] = [
-                    'name'   => 'Correo corporativo',
-                    'detail' => trim((string) $domain['corporate_emails']),
-                    'active' => true,
-                ];
-            }
-
-            $monitoring = $monitoringByDomain[$key] ?? null;
 
             $result[] = [
-                'domain'             => $domain['domain_name'] ?? $update['domain'] ?? $key,
-                'client_name'        => trim((string) ($domain['client_name'] ?? '')) !== ''
-                    ? $domain['client_name']
-                    : ($update['domain'] ?? $key),
-                'status'             => $status,
+                'domain'             => $site['domain_name'] ?? $key,
+                'client_name'        => $clientName !== '' ? $clientName : ($site['domain_name'] ?? $key),
+                'status'             => $site['status'] ?? null,
                 'online'             => $online,
-                'registration_date'  => $domain['registration_date'] ?? null,
-                'expiration_date'    => $expiration,
-                'auto_renew'         => isset($domain['auto_renew']) ? (bool) $domain['auto_renew'] : null,
-                'price'              => $domain['price'] ?? null,
-                'maintenance_status' => $domain['maintenance_status'] ?? null,
-                'provider'           => $update['provider'] ?? null,
-                'registrar'          => $update['domain_provider'] ?? null,
-                'hosting_info'       => $domain['hosting_info'] ?? null,
-                'dns_servers'        => $domain['dns_servers'] ?? null,
-                'plugins'            => $domain['plugins'] ?? null,
-                'licenses'           => $domain['licenses'] ?? null,
-                'corporate_emails'   => $domain['corporate_emails'] ?? null,
-                'emails'             => $domain['emails'] ?? null,
-                'phone'              => $domain['phone'] ?? $update['phone'] ?? null,
-                'update_phone'       => $update['phone'] ?? null,
-                'email'              => $update['email'] ?? null,
-                'domain_notes'       => $domain['notes'] ?? null,
-                'update_notes'       => $update['notes'] ?? null,
-                'execution_date'     => $update['execution_date'] ?? null,
-                'last_contact'       => $lastContactByDomain[$key] ?? null,
-                'created_at'         => $domain['created_at'] ?? null,
-                'updated_at'         => $domain['updated_at'] ?? null,
+                'registration_date'  => $site['registration_date'] ?? null,
+                'expiration_date'    => $site['expiration_date'] ?? null,
+                'auto_renew'         => $site['auto_renew'] === null ? null : (bool) $site['auto_renew'],
+                'price'              => $site['price'] ?? null,
+                'maintenance_status' => $site['maintenance_status'] ?? null,
+                'provider'           => $site['provider'] ?? null,
+                'registrar'          => $site['registrar'] ?? null,
+                'hosting_info'       => $site['hosting_info'] ?? null,
+                'dns_servers'        => $site['dns_servers'] ?? null,
+                'plugins'            => $site['plugins'] ?? null,
+                'licenses'           => $site['licenses'] ?? null,
+                'corporate_emails'   => $site['corporate_emails'] ?? null,
+                'emails'             => $site['emails'] ?? null,
+                'phone'              => $site['phone'] ?? $site['update_phone'] ?? null,
+                'update_phone'       => $site['update_phone'] ?? null,
+                'email'              => $site['contact_email'] ?? null,
+                'domain_notes'       => $site['domain_notes'] ?? null,
+                'update_notes'       => $site['update_notes'] ?? null,
+                'execution_date'     => $site['execution_date'] ?? null,
+                'last_contact'       => $site['last_contact_at'] ?? null,
+                'created_at'         => $site['created_at'] ?? null,
+                'updated_at'         => $site['updated_at'] ?? null,
                 'monitoring'         => $monitoring === null ? null : [
                     'last_checked_at'      => $monitoring['last_checked_at'] ?? null,
-                    'status'               => $monitoring['last_status'] ?? null,
-                    'http_code'            => $monitoring['last_http_code'] ?? null,
-                    'error'                => $monitoring['last_error'] ?? null,
+                    'status'               => $monitoring['status'] ?? null,
+                    'http_code'            => $monitoring['http_code'] ?? null,
+                    'error'                => $monitoring['error'] ?? null,
                     'consecutive_failures' => $monitoring['consecutive_failures'] ?? null,
                     'last_notified_status' => $monitoring['last_notified_status'] ?? null,
                     'updated_at'           => $monitoring['updated_at'] ?? null,
                 ],
                 'services'           => $services,
+                'cpanel'             => $cpanelBySite[$siteId] ?? null,
             ];
         }
 
@@ -194,6 +205,24 @@ class DomainController extends BaseController
             'ok'      => true,
             'domains' => $result,
         ]);
+    }
+
+    private function normalizeDomainKey(string $raw): ?string
+    {
+        $value = strtolower(trim($raw));
+        if ($value === '' || str_contains($value, '@')) {
+            return null;
+        }
+
+        $value = preg_replace('#^https?://#', '', $value) ?? $value;
+        $value = explode('/', $value)[0];
+        $value = rtrim($value, '.');
+
+        if (str_starts_with($value, 'www.')) {
+            $value = substr($value, 4);
+        }
+
+        return $value;
     }
 
     private function error(int $status, string $message): ResponseInterface

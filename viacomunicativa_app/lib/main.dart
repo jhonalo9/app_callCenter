@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 void main() => runApp(const ViaComunicativaApp());
@@ -32,19 +31,70 @@ class ApiClient {
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15);
 
-  Future<Map<String, dynamic>> requestOtp(String identifier) {
+  Future<Map<String, dynamic>> login(String identifier, String password) {
     return _request(
       'POST',
-      '/api/auth/request-otp',
-      body: {'identifier': identifier},
+      '/api/auth/login',
+      body: {'identifier': identifier, 'password': password},
     );
   }
 
-  Future<Map<String, dynamic>> verifyOtp(String identifier, String code) {
+  Future<Map<String, dynamic>> changePassword(
+    String token,
+    String currentPassword,
+    String newPassword,
+  ) {
     return _request(
       'POST',
-      '/api/auth/verify-otp',
-      body: {'identifier': identifier, 'code': code},
+      '/api/auth/change-password',
+      token: token,
+      body: {'current_password': currentPassword, 'new_password': newPassword},
+    );
+  }
+
+  Future<Map<String, dynamic>> changeEmailPassword(
+    String token,
+    String domain,
+    String email,
+    String newPassword,
+  ) {
+    return _request(
+      'POST',
+      '/api/cpanel/email-password',
+      token: token,
+      body: {'domain': domain, 'email': email, 'new_password': newPassword},
+    );
+  }
+
+  Future<Map<String, dynamic>> changeCpanelAccountPassword(
+    String token,
+    String domain,
+    String currentPassword,
+    String newPassword,
+  ) {
+    return _request(
+      'POST',
+      '/api/cpanel/account-password',
+      token: token,
+      body: {
+        'domain': domain,
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> setCpanelSuspended(
+    String token,
+    String domain,
+    String currentPassword,
+    bool suspend,
+  ) {
+    return _request(
+      'POST',
+      suspend ? '/api/cpanel/suspend' : '/api/cpanel/unsuspend',
+      token: token,
+      body: {'domain': domain, 'current_password': currentPassword},
     );
   }
 
@@ -173,15 +223,15 @@ class ActivityItem {
   ActivityItem(this.title, this.subtitle, this.date);
 }
 
-String _pdfValue(Object? value, {String fallback = '—'}) {
+String _docValue(Object? value, {String fallback = '—'}) {
   if (value == null) return fallback;
   if (value is bool) return value ? 'Sí' : 'No';
   final text = value.toString().trim();
   return text.isEmpty ? fallback : text;
 }
 
-String _pdfDate(Object? value, {String fallback = '—'}) {
-  final raw = _pdfValue(value, fallback: '');
+String _docDate(Object? value, {String fallback = '—'}) {
+  final raw = _docValue(value, fallback: '');
   if (raw.isEmpty) return fallback;
   final parsed = DateTime.tryParse(raw);
   if (parsed == null) return raw;
@@ -196,59 +246,124 @@ String _pdfDate(Object? value, {String fallback = '—'}) {
   return '$day/$month/$year $hour:$minute';
 }
 
-pw.Widget _pdfSection(String title, List<List<String>> rows) {
-  return pw.Container(
-    margin: const pw.EdgeInsets.only(bottom: 12),
-    child: pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text(
-          title,
-          style: pw.TextStyle(
-            fontSize: 11,
-            fontWeight: pw.FontWeight.bold,
-            color: PdfColors.blue800,
-          ),
-        ),
-        pw.SizedBox(height: 4),
-        pw.Table(
-          border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-          columnWidths: const {
-            0: pw.FlexColumnWidth(1.1),
-            1: pw.FlexColumnWidth(2),
-          },
-          children: rows
-              .map(
-                (row) => pw.TableRow(
-                  children: [
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.all(5),
-                      child: pw.Text(
-                        row[0],
-                        style: pw.TextStyle(
-                          fontSize: 8.5,
-                          fontWeight: pw.FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.all(5),
-                      child: pw.Text(
-                        row[1],
-                        style: const pw.TextStyle(fontSize: 8.5),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-              .toList(),
-        ),
-      ],
-    ),
-  );
+String _xmlEscape(String value) {
+  final cleaned = value.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), '');
+  return cleaned
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
 }
 
-pw.Widget _pdfServices(List<Service> services) {
+String _docRuns(
+  String text, {
+  bool bold = false,
+  int size = 17,
+  String? color,
+}) {
+  final lines = text.split('\n');
+  final buffer = StringBuffer();
+  for (var i = 0; i < lines.length; i++) {
+    if (i > 0) buffer.write('<w:br/>');
+    final props = StringBuffer();
+    if (bold) props.write('<w:b/><w:bCs/>');
+    if (color != null) props.write('<w:color w:val="$color"/>');
+    props.write('<w:sz w:val="$size"/><w:szCs w:val="$size"/>');
+    buffer.write(
+      '<w:r><w:rPr>$props</w:rPr>'
+      '<w:t xml:space="preserve">${_xmlEscape(lines[i])}</w:t></w:r>',
+    );
+  }
+  return buffer.toString();
+}
+
+String _docParagraph(
+  String runs, {
+  String align = 'left',
+  int before = 0,
+  int after = 80,
+}) {
+  return '<w:p><w:pPr><w:spacing w:before="$before" w:after="$after"/>'
+      '<w:jc w:val="$align"/></w:pPr>$runs</w:p>';
+}
+
+String _docCell(
+  String text, {
+  required int width,
+  bool header = false,
+  bool bold = false,
+  String? fill,
+  int size = 17,
+}) {
+  final shading = fill == null
+      ? ''
+      : '<w:shd w:val="clear" w:color="auto" w:fill="$fill"/>';
+  return '<w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$shading'
+      '<w:tcMar><w:top w:w="70" w:type="dxa"/>'
+      '<w:left w:w="90" w:type="dxa"/>'
+      '<w:bottom w:w="70" w:type="dxa"/>'
+      '<w:right w:w="90" w:type="dxa"/></w:tcMar>'
+      '<w:vAlign w:val="center"/></w:tcPr>'
+      '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>'
+      '${_docRuns(text, bold: header || bold, size: size, color: header ? '1E3A8A' : null)}'
+      '</w:p></w:tc>';
+}
+
+String _docTableBorders() {
+  return '<w:tblBorders>'
+      '<w:top w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '<w:left w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '<w:right w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>'
+      '</w:tblBorders>';
+}
+
+String _docTableRow(
+  List<String> cells,
+  List<int> widths, {
+  bool header = false,
+  bool firstBold = false,
+}) {
+  final buffer = StringBuffer('<w:tr>');
+  if (header) buffer.write('<w:trPr><w:tblHeader/></w:trPr>');
+  for (var i = 0; i < cells.length; i++) {
+    buffer.write(
+      _docCell(
+        cells[i],
+        width: widths[i],
+        header: header,
+        bold: !header && firstBold && i == 0,
+        fill: header ? 'DCE6F5' : (firstBold && i == 0 ? 'F2F5FA' : null),
+      ),
+    );
+  }
+  buffer.write('</w:tr>');
+  return buffer.toString();
+}
+
+String _docSection(String title, List<List<String>> rows) {
+  const widths = [3400, 6238];
+  final table = StringBuffer(
+    '<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>'
+    '${_docTableBorders()}</w:tblPr>'
+    '<w:tblGrid><w:gridCol w:w="3400"/><w:gridCol w:w="6238"/></w:tblGrid>',
+  );
+  for (final row in rows) {
+    table.write(_docTableRow(row, widths, firstBold: true));
+  }
+  table.write('</w:tbl>');
+  final heading = _docParagraph(
+    _docRuns(title, bold: true, size: 22, color: '1E40AF'),
+    before: 220,
+    after: 70,
+  );
+  return '$heading$table${_docParagraph('', after: 80)}';
+}
+
+String _docServices(List<Service> services) {
   final rows = <List<String>>[
     ['Servicio', 'Detalle', 'Estado'],
   ];
@@ -256,7 +371,7 @@ pw.Widget _pdfServices(List<Service> services) {
   for (final service in services) {
     rows.add([
       service.name,
-      _pdfValue(service.provider),
+      _docValue(service.provider),
       service.active ? 'Activo' : 'Inactivo',
     ]);
   }
@@ -265,74 +380,270 @@ pw.Widget _pdfServices(List<Service> services) {
     rows.add(['—', 'Sin servicios registrados', '—']);
   }
 
-  return pw.Container(
-    margin: const pw.EdgeInsets.only(bottom: 12),
-    child: pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text(
-          'Servicios',
-          style: pw.TextStyle(
-            fontSize: 11,
-            fontWeight: pw.FontWeight.bold,
-            color: PdfColors.blue800,
-          ),
-        ),
-        pw.SizedBox(height: 4),
-        pw.Table(
-          border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-          columnWidths: const {
-            0: pw.FlexColumnWidth(1.2),
-            1: pw.FlexColumnWidth(2.2),
-            2: pw.FlexColumnWidth(0.8),
-          },
-          children: rows
-              .map(
-                (row) => pw.TableRow(
-                  children: row
-                      .map(
-                        (cell) => pw.Padding(
-                          padding: const pw.EdgeInsets.all(5),
-                          child: pw.Text(
-                            cell,
-                            style: pw.TextStyle(
-                              fontSize: 8.5,
-                              fontWeight: row[0] == 'Servicio'
-                                  ? pw.FontWeight.bold
-                                  : pw.FontWeight.normal,
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              )
-              .toList(),
-        ),
-      ],
-    ),
+  const widths = [2400, 4638, 2600];
+  final table = StringBuffer(
+    '<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>'
+    '${_docTableBorders()}</w:tblPr>'
+    '<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="4638"/>'
+    '<w:gridCol w:w="2600"/></w:tblGrid>',
   );
+  for (var i = 0; i < rows.length; i++) {
+    table.write(_docTableRow(rows[i], widths, header: i == 0));
+  }
+  table.write('</w:tbl>');
+  final heading = _docParagraph(
+    _docRuns('Servicios', bold: true, size: 22, color: '1E40AF'),
+    before: 220,
+    after: 70,
+  );
+  return '$heading$table${_docParagraph('', after: 80)}';
 }
 
-Future<File> buildSitePdf(Site site) async {
+Map<String, dynamic>? _asMap(Object? value) {
+  if (value is Map) return Map<String, dynamic>.from(value);
+  return null;
+}
+
+List<Map<String, dynamic>> _asMapList(Object? value) {
+  if (value is! List) return const [];
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
+}
+
+String _cpanelStatusText(Object? status) {
+  return switch (status?.toString()) {
+    'ok' => 'Conectado',
+    'partial' => 'Parcial',
+    'error' => 'Error',
+    _ => 'Sin probar',
+  };
+}
+
+String _formatMb(Object? value) {
+  if (value == null) return '—';
+  if (value is num) {
+    final text = value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toStringAsFixed(2);
+    return '$text MB';
+  }
+  final text = value.toString().trim();
+  return text.isEmpty ? '—' : text;
+}
+
+String _docMultiTable(
+  String title,
+  List<String> headers,
+  List<List<String>> rows,
+  List<int> widths,
+) {
+  if (rows.isEmpty) return '';
+  final totalWidth = widths.fold<int>(0, (sum, width) => sum + width);
+  final grid = widths.map((width) => '<w:gridCol w:w="$width"/>').join();
+  final table = StringBuffer(
+    '<w:tbl><w:tblPr><w:tblW w:w="$totalWidth" w:type="dxa"/>'
+    '${_docTableBorders()}</w:tblPr><w:tblGrid>$grid</w:tblGrid>',
+  );
+  table.write(_docTableRow(headers, widths, header: true));
+  for (final row in rows) {
+    table.write(_docTableRow(row, widths));
+  }
+  table.write('</w:tbl>');
+  final heading = _docParagraph(
+    _docRuns(title, bold: true, size: 22, color: '1E40AF'),
+    before: 220,
+    after: 70,
+  );
+  return '$heading$table${_docParagraph('', after: 80)}';
+}
+
+String _docCpanel(Map<String, dynamic> data) {
+  final cpanel = _asMap(data['cpanel']);
+  if (cpanel == null) return '';
+
+  final rows = <List<String>>[
+    ['Conexión', _docValue(cpanel['label'])],
+    [
+      'Host',
+      '${_docValue(cpanel['host'])}:${_docValue(cpanel['port'], fallback: '2083')}',
+    ],
+    ['Usuario', _docValue(cpanel['username'])],
+    ['Estado', _cpanelStatusText(cpanel['status'])],
+    ['Última verificación', _docDate(cpanel['last_checked_at'])],
+    ['Última sincronización', _docDate(cpanel['last_synced_at'])],
+    ['Dominio principal', _docValue(cpanel['primary_domain'])],
+  ];
+
+  final quota = _asMap(cpanel['quota']);
+  if (quota != null) {
+    rows.add(['Espacio usado', _formatMb(quota['used_mb'])]);
+    rows.add(['Límite de espacio', _formatMb(quota['limit_mb'])]);
+    rows.add([
+      'Porcentaje usado',
+      quota['percent'] == null ? '—' : '${quota['percent']} %',
+    ]);
+  }
+
+  final connectionError = _docValue(cpanel['error'], fallback: '');
+  if (connectionError.isNotEmpty) {
+    rows.add(['Error de conexión', connectionError]);
+  }
+
+  final errors = cpanel['sync_errors'];
+  if (errors is List && errors.isNotEmpty) {
+    rows.add([
+      'Advertencias de sincronización',
+      errors.map((e) => e.toString()).join('\n'),
+    ]);
+  }
+
+  final out = StringBuffer(_docSection('cPanel / Hosting real', rows));
+
+  final domains = _asMapList(cpanel['domains']);
+  out.write(
+    _docMultiTable(
+      'Dominios en cPanel',
+      ['Dominio', 'Tipo', 'Ruta'],
+      domains
+          .map(
+            (row) => [
+              _docValue(row['domain']),
+              _docValue(row['type']),
+              _docValue(row['docroot']),
+            ],
+          )
+          .toList(),
+      [3400, 1800, 4438],
+    ),
+  );
+
+  final emails = _asMapList(cpanel['emails']);
+  out.write(
+    _docMultiTable(
+      'Correos en cPanel',
+      ['Correo', 'Usado', 'Límite'],
+      emails
+          .map(
+            (row) => [
+              _docValue(row['email']),
+              _formatMb(row['disk_used_mb']),
+              _formatMb(row['disk_limit_mb']),
+            ],
+          )
+          .toList(),
+      [5600, 1900, 2138],
+    ),
+  );
+
+  final ssl = _asMapList(cpanel['ssl']);
+  out.write(
+    _docMultiTable(
+      'SSL en cPanel',
+      ['Dominio', 'Emisor', 'Vencimiento'],
+      ssl
+          .map(
+            (row) => [
+              _docValue(row['domain']),
+              _docValue(row['issuer']),
+              _docDate(row['valid_until']),
+            ],
+          )
+          .toList(),
+      [3400, 3400, 2838],
+    ),
+  );
+
+  return out.toString();
+}
+
+List<int>? _pngDimensions(List<int> bytes) {
+  if (bytes.length < 24) return null;
+  if (bytes[0] != 0x89 ||
+      bytes[1] != 0x50 ||
+      bytes[2] != 0x4E ||
+      bytes[3] != 0x47) {
+    return null;
+  }
+  int read32(int offset) =>
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
+  final width = read32(16);
+  final height = read32(20);
+  if (width <= 0 || height <= 0) return null;
+  return [width, height];
+}
+
+String _docLogoParagraph(List<int> logoBytes) {
+  final dimensions = _pngDimensions(logoBytes);
+  const widthEmu = 904875;
+  final heightEmu = dimensions == null
+      ? widthEmu
+      : (widthEmu * dimensions[1] / dimensions[0]).round();
+  final drawing =
+      '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+      '<wp:extent cx="$widthEmu" cy="$heightEmu"/>'
+      '<wp:docPr id="1" name="Logo ViaComunicativa"/>'
+      '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+      '<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+      '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+      '<pic:spPr><a:xfrm><a:off x="0" y="0"/>'
+      '<a:ext cx="$widthEmu" cy="$heightEmu"/></a:xfrm>'
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+      '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  return _docParagraph(drawing, after: 100);
+}
+
+const String _docContentTypesXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Default Extension="png" ContentType="image/png"/>'
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+    '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'
+    '</Types>';
+
+const String _docPackageRelsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+    '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>'
+    '</Relationships>';
+
+const String _docStylesXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    '<w:docDefaults>'
+    '<w:rPrDefault><w:rPr>'
+    '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/>'
+    '<w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="es-PE"/>'
+    '</w:rPr></w:rPrDefault>'
+    '<w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault>'
+    '</w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
+    '<w:name w:val="Normal"/><w:qFormat/>'
+    '</w:style>'
+    '</w:styles>';
+
+const String _docAppXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"'
+    ' xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+    '<Application>ViaComunicativa</Application>'
+    '</Properties>';
+
+List<int> buildSiteDocxBytes(Site site, {List<int>? logoBytes}) {
   final data = site.data;
   final monitoring = data['monitoring'] is Map
       ? Map<String, dynamic>.from(data['monitoring'] as Map)
       : <String, dynamic>{};
-
-  pw.MemoryImage? logo;
-  try {
-    final logoBytes = await rootBundle.load('assets/images/logo.png');
-    logo = pw.MemoryImage(logoBytes.buffer.asUint8List());
-  } catch (_) {
-    logo = null;
-  }
-
-  final document = pw.Document(
-    title: 'Información de ${site.domain}',
-    author: 'ViaComunicativa',
-    subject: 'Información del sitio ${site.domain}',
-  );
 
   final generatedAt = DateTime.now();
   final generatedLabel =
@@ -341,119 +652,174 @@ Future<File> buildSitePdf(Site site) async {
       '${generatedAt.year} '
       '${generatedAt.hour.toString().padLeft(2, '0')}:'
       '${generatedAt.minute.toString().padLeft(2, '0')}';
+  final generatedIso = generatedAt.toUtc().toIso8601String();
 
-  document.addPage(
-    pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(32),
-      footer: (context) => pw.Container(
-        alignment: pw.Alignment.centerRight,
-        margin: const pw.EdgeInsets.only(top: 12),
-        child: pw.Text(
-          'ViaComunicativa · Página ${context.pageNumber} de ${context.pagesCount}',
-          style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
-        ),
+  final logo = logoBytes == null || logoBytes.isEmpty ? null : logoBytes;
+  final body = StringBuffer();
+
+  if (logo != null) {
+    body.write(_docLogoParagraph(logo));
+  }
+
+  body.write(
+    _docParagraph(
+      _docRuns(
+        'Información del sitio web',
+        bold: true,
+        size: 36,
+        color: '1E3A8A',
       ),
-      build: (context) => [
-        pw.Row(
-          crossAxisAlignment: pw.CrossAxisAlignment.center,
-          children: [
-            if (logo != null) pw.Container(width: 95, child: pw.Image(logo)),
-            pw.SizedBox(width: 16),
-            pw.Expanded(
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    'Información del sitio web',
-                    style: pw.TextStyle(
-                      fontSize: 18,
-                      fontWeight: pw.FontWeight.bold,
-                      color: PdfColors.blue900,
-                    ),
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text(
-                    site.domain,
-                    style: pw.TextStyle(
-                      fontSize: 13,
-                      fontWeight: pw.FontWeight.bold,
-                    ),
-                  ),
-                  pw.SizedBox(height: 2),
-                  pw.Text(
-                    'Generado el $generatedLabel',
-                    style: const pw.TextStyle(
-                      fontSize: 8.5,
-                      color: PdfColors.grey700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        pw.Divider(color: PdfColors.grey400),
-        _pdfSection('Datos generales', [
-          ['Dominio', site.domain],
-          ['Cliente', site.name],
-          ['Estado del dominio', _pdfValue(data['status'])],
-          ['Sitio en línea', _pdfValue(data['online'])],
-          ['Mantenimiento', _pdfValue(data['maintenance_status'])],
-          ['Renovación automática', _pdfValue(data['auto_renew'])],
-          ['Precio', _pdfValue(data['price'])],
-          ['Último contacto', _pdfDate(data['last_contact'])],
-          ['Actualizado', _pdfDate(data['updated_at'])],
-        ]),
-        _pdfSection('Fechas', [
-          ['Registro', _pdfDate(data['registration_date'])],
-          ['Vencimiento', _pdfDate(data['expiration_date'])],
-          ['Fecha de ejecución', _pdfDate(data['execution_date'])],
-          ['Creado', _pdfDate(data['created_at'])],
-        ]),
-        _pdfSection('Infraestructura', [
-          ['Hosting', _pdfValue(data['hosting_info'] ?? data['provider'])],
-          ['Proveedor de hosting', _pdfValue(data['provider'])],
-          ['Registrador del dominio', _pdfValue(data['registrar'])],
-          ['Servidores DNS', _pdfValue(data['dns_servers'])],
-          ['Plugins', _pdfValue(data['plugins'])],
-          ['Licencias', _pdfValue(data['licenses'])],
-        ]),
-        _pdfSection('Contacto', [
-          ['Teléfono', _pdfValue(data['phone'])],
-          ['Teléfono de actualización', _pdfValue(data['update_phone'])],
-          ['Correo de contacto', _pdfValue(data['email'])],
-          ['Correos corporativos', _pdfValue(data['corporate_emails'])],
-          ['Correos adicionales', _pdfValue(data['emails'])],
-        ]),
-        _pdfSection('Monitoreo', [
-          ['Estado de la web', _pdfValue(monitoring['status'])],
-          ['Última verificación', _pdfDate(monitoring['last_checked_at'])],
-          ['Código HTTP', _pdfValue(monitoring['http_code'])],
-          [
-            'Fallos consecutivos',
-            _pdfValue(monitoring['consecutive_failures']),
-          ],
-          ['Error', _pdfValue(monitoring['error'])],
-          [
-            'Última notificación',
-            _pdfValue(monitoring['last_notified_status']),
-          ],
-          ['Actualizado', _pdfDate(monitoring['updated_at'])],
-        ]),
-        _pdfSection('Notas', [
-          ['Notas del dominio', _pdfValue(data['domain_notes'])],
-          ['Notas de actualización', _pdfValue(data['update_notes'])],
-        ]),
-        _pdfServices(site.services),
-      ],
+      after: 30,
+    ),
+  );
+  body.write(
+    _docParagraph(_docRuns(site.domain, bold: true, size: 24), after: 20),
+  );
+  body.write(
+    _docParagraph(
+      _docRuns('Generado el $generatedLabel', size: 17, color: '6B7280'),
+      after: 180,
     ),
   );
 
+  body.write(
+    _docSection('Datos generales', [
+      ['Dominio', site.domain],
+      ['Cliente', site.name],
+      ['Estado del dominio', _docValue(data['status'])],
+      ['Sitio en línea', _docValue(data['online'])],
+      ['Mantenimiento', _docValue(data['maintenance_status'])],
+      ['Renovación automática', _docValue(data['auto_renew'])],
+      ['Precio', _docValue(data['price'])],
+      ['Último contacto', _docDate(data['last_contact'])],
+      ['Actualizado', _docDate(data['updated_at'])],
+    ]),
+  );
+  body.write(
+    _docSection('Fechas', [
+      ['Registro', _docDate(data['registration_date'])],
+      ['Vencimiento', _docDate(data['expiration_date'])],
+      ['Fecha de ejecución', _docDate(data['execution_date'])],
+      ['Creado', _docDate(data['created_at'])],
+    ]),
+  );
+  body.write(
+    _docSection('Infraestructura', [
+      ['Hosting', _docValue(data['hosting_info'] ?? data['provider'])],
+      ['Proveedor de hosting', _docValue(data['provider'])],
+      ['Registrador del dominio', _docValue(data['registrar'])],
+      ['Servidores DNS', _docValue(data['dns_servers'])],
+      ['Plugins', _docValue(data['plugins'])],
+      ['Licencias', _docValue(data['licenses'])],
+    ]),
+  );
+  body.write(
+    _docSection('Contacto', [
+      ['Teléfono', _docValue(data['phone'])],
+      ['Teléfono de actualización', _docValue(data['update_phone'])],
+      ['Correo de contacto', _docValue(data['email'])],
+      ['Correos corporativos', _docValue(data['corporate_emails'])],
+      ['Correos adicionales', _docValue(data['emails'])],
+    ]),
+  );
+  body.write(
+    _docSection('Monitoreo', [
+      ['Estado de la web', _docValue(monitoring['status'])],
+      ['Última verificación', _docDate(monitoring['last_checked_at'])],
+      ['Código HTTP', _docValue(monitoring['http_code'])],
+      ['Fallos consecutivos', _docValue(monitoring['consecutive_failures'])],
+      ['Error', _docValue(monitoring['error'])],
+      ['Última notificación', _docValue(monitoring['last_notified_status'])],
+      ['Actualizado', _docDate(monitoring['updated_at'])],
+    ]),
+  );
+  body.write(
+    _docSection('Notas', [
+      ['Notas del dominio', _docValue(data['domain_notes'])],
+      ['Notas de actualización', _docValue(data['update_notes'])],
+    ]),
+  );
+  body.write(_docServices(site.services));
+  body.write(_docCpanel(data));
+
+  final documentXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+      ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
+      ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+      ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+      '<w:body>$body'
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+      '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"'
+      ' w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
+      '</w:body></w:document>';
+
+  final documentRels = StringBuffer(
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
+  );
+  if (logo != null) {
+    documentRels.write(
+      '<Relationship Id="rIdLogo" '
+      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+      'Target="media/logo.png"/>',
+    );
+  }
+  documentRels.write('</Relationships>');
+
+  final title = _xmlEscape('Información de ${site.domain}');
+  final coreXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<cp:coreProperties'
+      ' xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"'
+      ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
+      ' xmlns:dcterms="http://purl.org/dc/terms/"'
+      ' xmlns:dcmitype="http://purl.org/dc/dcmitype/"'
+      ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+      '<dc:title>$title</dc:title>'
+      '<dc:creator>ViaComunicativa</dc:creator>'
+      '<cp:lastModifiedBy>ViaComunicativa</cp:lastModifiedBy>'
+      '<dcterms:created xsi:type="dcterms:W3CDTF">$generatedIso</dcterms:created>'
+      '<dcterms:modified xsi:type="dcterms:W3CDTF">$generatedIso</dcterms:modified>'
+      '</cp:coreProperties>';
+
+  final archive = Archive()
+    ..add(ArchiveFile.string('[Content_Types].xml', _docContentTypesXml))
+    ..add(ArchiveFile.string('_rels/.rels', _docPackageRelsXml))
+    ..add(ArchiveFile.string('word/document.xml', documentXml))
+    ..add(ArchiveFile.string('word/styles.xml', _docStylesXml))
+    ..add(
+      ArchiveFile.string(
+        'word/_rels/document.xml.rels',
+        documentRels.toString(),
+      ),
+    )
+    ..add(ArchiveFile.string('docProps/core.xml', coreXml))
+    ..add(ArchiveFile.string('docProps/app.xml', _docAppXml));
+
+  if (logo != null) {
+    archive.add(ArchiveFile.bytes('word/media/logo.png', logo));
+  }
+
+  return ZipEncoder().encodeBytes(archive);
+}
+
+Future<File> buildSiteDocx(Site site) async {
+  List<int>? logoBytes;
+  try {
+    final logoData = await rootBundle.load('assets/images/logo.png');
+    logoBytes = logoData.buffer.asUint8List();
+  } catch (_) {
+    logoBytes = null;
+  }
+
+  final bytes = buildSiteDocxBytes(site, logoBytes: logoBytes);
   final directory = await getTemporaryDirectory();
   final safeDomain = site.domain.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
-  final file = File('${directory.path}/informacion_$safeDomain.pdf');
-  await file.writeAsBytes(await document.save(), flush: true);
+  final file = File('${directory.path}/informacion_$safeDomain.docx');
+  await file.writeAsBytes(bytes, flush: true);
   return file;
 }
 
@@ -472,8 +838,7 @@ class AppState extends ChangeNotifier {
   String userEmail = '';
   String userName = '';
   String? token;
-  bool twoFactor = true;
-  bool biometric = false;
+  bool mustChangePassword = false;
   bool loading = false;
   String? loadError;
 
@@ -482,15 +847,16 @@ class AppState extends ChangeNotifier {
 
   bool get isAuthenticated => token != null && token!.isNotEmpty;
 
-  Future<void> signIn(String identifier, String code) async {
-    final res = await api.verifyOtp(identifier, code);
+  Future<void> signIn(String identifier, String password) async {
+    final res = await api.login(identifier, password);
     final newToken = (res['token'] ?? '').toString();
     if (newToken.isEmpty) {
       throw ApiException('El servidor no devolvió un token válido.');
     }
     token = newToken;
-    userEmail = (res['email'] ?? identifier).toString();
-    userName = '';
+    userEmail = (res['identifier'] ?? res['email'] ?? identifier).toString();
+    userName = (res['name'] ?? '').toString();
+    mustChangePassword = res['must_change_password'] == true;
     sites.clear();
     activity
       ..clear()
@@ -498,10 +864,44 @@ class AppState extends ChangeNotifier {
         0,
         ActivityItem(
           'Inicio de sesión',
-          'Verificación OTP correcta',
+          'Acceso con usuario y contraseña',
           DateTime.now(),
         ),
       );
+    notifyListeners();
+    if (!mustChangePassword) {
+      await loadData();
+    }
+  }
+
+  Future<void> changeAccountPassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
+    final res = await api.changePassword(
+      token ?? '',
+      currentPassword,
+      newPassword,
+    );
+    final newToken = (res['token'] ?? '').toString();
+    if (newToken.isEmpty) {
+      throw ApiException('El servidor no devolvió un token válido.');
+    }
+    token = newToken;
+    userEmail = (res['identifier'] ?? res['email'] ?? userEmail).toString();
+    final newName = (res['name'] ?? '').toString();
+    if (newName.isNotEmpty) {
+      userName = newName;
+    }
+    mustChangePassword = false;
+    activity.insert(
+      0,
+      ActivityItem(
+        'Contraseña actualizada',
+        'Contraseña de acceso modificada',
+        DateTime.now(),
+      ),
+    );
     notifyListeners();
     await loadData();
   }
@@ -566,23 +966,38 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void signOut() {
-    token = null;
-    userEmail = '';
-    userName = '';
-    sites.clear();
-    activity.clear();
-    loadError = null;
-    loading = false;
-    notifyListeners();
-  }
-
-  void registerChange(Site site, Service service) {
-    service.lastChange = DateTime.now();
+  Future<void> changeEmailPassword(
+    Site site,
+    String email,
+    String newPassword,
+  ) async {
+    await api.changeEmailPassword(token ?? '', site.domain, email, newPassword);
     activity.insert(
       0,
       ActivityItem(
-        'Contraseña de ${service.name} actualizada',
+        'Contraseña de correo actualizada',
+        '$email · ${site.domain}',
+        DateTime.now(),
+      ),
+    );
+    notifyListeners();
+  }
+
+  Future<void> changeCpanelAccountPassword(
+    Site site,
+    String currentPassword,
+    String newPassword,
+  ) async {
+    await api.changeCpanelAccountPassword(
+      token ?? '',
+      site.domain,
+      currentPassword,
+      newPassword,
+    );
+    activity.insert(
+      0,
+      ActivityItem(
+        'Contraseña de cPanel actualizada',
         site.domain,
         DateTime.now(),
       ),
@@ -590,13 +1005,38 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggle2FA(bool v) {
-    twoFactor = v;
+  Future<void> setCpanelSuspended(
+    Site site,
+    String currentPassword,
+    bool suspend,
+  ) async {
+    await api.setCpanelSuspended(
+      token ?? '',
+      site.domain,
+      currentPassword,
+      suspend,
+    );
+    activity.insert(
+      0,
+      ActivityItem(
+        suspend ? 'Hosting suspendido' : 'Hosting reactivado',
+        site.domain,
+        DateTime.now(),
+      ),
+    );
     notifyListeners();
+    await loadData();
   }
 
-  void toggleBiometric(bool v) {
-    biometric = v;
+  void signOut() {
+    token = null;
+    userEmail = '';
+    userName = '';
+    mustChangePassword = false;
+    sites.clear();
+    activity.clear();
+    loadError = null;
+    loading = false;
     notifyListeners();
   }
 }
@@ -998,31 +1438,29 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _identifier = TextEditingController();
-  final _code = TextEditingController();
-  int _step = 0;
+  final _password = TextEditingController();
   bool _loading = false;
+  bool _hidePassword = true;
   String? _error;
-  String? _info;
 
   @override
   void initState() {
     super.initState();
     _identifier.addListener(() => setState(() {}));
-    _code.addListener(() => setState(() {}));
+    _password.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     _identifier.dispose();
-    _code.dispose();
+    _password.dispose();
     super.dispose();
   }
 
-  bool get _canRequest => _identifier.text.trim().isNotEmpty && !_loading;
-  bool get _canVerify =>
-      _code.text.trim().length == 6 &&
-      !_loading &&
-      _identifier.text.trim().isNotEmpty;
+  bool get _canSubmit =>
+      _identifier.text.trim().isNotEmpty &&
+      _password.text.isNotEmpty &&
+      !_loading;
 
   void _handleError(Object error) {
     _error = error is ApiException
@@ -1030,45 +1468,23 @@ class _LoginPageState extends State<LoginPage> {
         : 'Ocurrió un error inesperado.';
   }
 
-  Future<void> _requestOtp() async {
-    if (!_canRequest) return;
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await appState.api.requestOtp(_identifier.text.trim());
-      if (!mounted) return;
-      setState(() {
-        _step = 1;
-        _code.clear();
-        _info =
-            (res['message'] ??
-                    'Si la cuenta está registrada, recibirás un código.')
-                .toString();
-        _error = null;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _handleError(e));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _verifyOtp() async {
-    if (!_canVerify) return;
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      await appState.signIn(_identifier.text.trim(), _code.text.trim());
+      await appState.signIn(_identifier.text.trim(), _password.text);
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => const HomeShell()),
+        MaterialPageRoute(
+          builder: (_) => appState.mustChangePassword
+              ? const ChangeAccountPasswordPage(forced: true)
+              : const HomeShell(),
+        ),
       );
     } catch (e) {
       if (mounted) setState(() => _handleError(e));
@@ -1083,108 +1499,52 @@ class _LoginPageState extends State<LoginPage> {
       body: KPage(
         eyebrow: 'Bienvenido',
         title: 'Inicia sesión',
-        subtitle: 'Accede con tu correo, dominio o teléfono.',
+        subtitle: 'Accede con tu correo, dominio o teléfono y tu contraseña.',
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
           child: Column(
             children: [
-              if (_step == 0) ...[
-                KCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Correo, dominio o teléfono',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink,
-                        ),
+              KCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Correo, dominio o teléfono',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
                       ),
-                      const SizedBox(height: 10),
-                      KTextField(
-                        controller: _identifier,
-                        hint: 'tucorreo@empresa.com',
-                        keyboardType: TextInputType.emailAddress,
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 10),
+                    KTextField(
+                      controller: _identifier,
+                      hint: 'tucorreo@empresa.com',
+                      keyboardType: TextInputType.emailAddress,
+                    ),
+                    const SizedBox(height: 16),
+                    KPasswordField(
+                      label: 'Contraseña',
+                      hint: 'Ingresa tu contraseña',
+                      controller: _password,
+                      hidden: _hidePassword,
+                      onToggle: () =>
+                          setState(() => _hidePassword = !_hidePassword),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 18),
-                KButton(
-                  text: _loading ? 'Enviando código...' : 'Enviar código  →',
-                  onTap: _canRequest ? _requestOtp : null,
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Te enviaremos un código de 6 dígitos por correo o WhatsApp.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
-                ),
-              ] else ...[
-                KCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Código enviado a ${_identifier.text.trim()}',
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.ink,
-                        ),
-                      ),
-                      if (_info != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          _info!,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: AppColors.muted,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      const Text(
-                        'Código de verificación',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      KTextField(
-                        controller: _code,
-                        hint: '------',
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                KButton(
-                  text: _loading ? 'Verificando...' : 'Verificar e entrar  →',
-                  onTap: _canVerify ? _verifyOtp : null,
-                ),
-                const SizedBox(height: 6),
-                TextButton(
-                  onPressed: _loading ? null : _requestOtp,
-                  child: const Text('Reenviar código'),
-                ),
-                TextButton(
-                  onPressed: _loading
-                      ? null
-                      : () => setState(() {
-                          _step = 0;
-                          _code.clear();
-                          _error = null;
-                          _info = null;
-                        }),
-                  child: const Text('Usar otro correo, dominio o teléfono'),
-                ),
-              ],
+              ),
+              const SizedBox(height: 18),
+              KButton(
+                text: _loading ? 'Ingresando...' : 'Ingresar  →',
+                onTap: _canSubmit ? _submit : null,
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Si olvidaste tu contraseña, solicita un restablecimiento a ViaComunicativa.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+              ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -1199,6 +1559,200 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ChangeAccountPasswordPage extends StatefulWidget {
+  final bool forced;
+  const ChangeAccountPasswordPage({super.key, this.forced = false});
+
+  @override
+  State<ChangeAccountPasswordPage> createState() =>
+      _ChangeAccountPasswordPageState();
+}
+
+class _ChangeAccountPasswordPageState extends State<ChangeAccountPasswordPage> {
+  final _current = TextEditingController();
+  final _new = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _hideCurrent = true;
+  bool _hideNew = true;
+  bool _hideConfirm = true;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final controller in [_current, _new, _confirm]) {
+      controller.addListener(() => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _new.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  bool get _canSubmit =>
+      _current.text.isNotEmpty &&
+      _new.text.length >= 8 &&
+      _new.text != _current.text &&
+      _confirm.text == _new.text &&
+      !_loading;
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await appState.changeAccountPassword(_current.text, _new.text);
+      if (!mounted) return;
+      if (widget.forced) {
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeShell()),
+          (route) => false,
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Contraseña actualizada correctamente.'),
+          ),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e is ApiException
+              ? e.message
+              : 'No se pudo actualizar la contraseña.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.forced
+        ? 'Cambia tu contraseña'
+        : 'Cambiar contraseña de cuenta';
+    final subtitle = widget.forced
+        ? 'Debes cambiar la contraseña temporal antes de continuar.'
+        : 'Actualiza la contraseña de acceso a la app.';
+
+    return PopScope(
+      canPop: !widget.forced,
+      child: Scaffold(
+        body: KPage(
+          showBack: !widget.forced,
+          eyebrow: widget.forced ? 'Acceso' : 'Cuenta',
+          title: title,
+          subtitle: subtitle,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
+            child: Column(
+              children: [
+                KCard(
+                  child: KPasswordField(
+                    label: 'Contraseña actual',
+                    hint: 'Tu contraseña actual o temporal',
+                    controller: _current,
+                    hidden: _hideCurrent,
+                    onToggle: () =>
+                        setState(() => _hideCurrent = !_hideCurrent),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                KCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      KPasswordField(
+                        label: 'Nueva contraseña',
+                        hint: 'Mínimo 8 caracteres',
+                        controller: _new,
+                        hidden: _hideNew,
+                        onToggle: () => setState(() => _hideNew = !_hideNew),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Debe tener al menos 8 caracteres y ser diferente a la actual.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      KPasswordField(
+                        label: 'Confirmar contraseña',
+                        hint: 'Repite la nueva contraseña',
+                        controller: _confirm,
+                        hidden: _hideConfirm,
+                        onToggle: () =>
+                            setState(() => _hideConfirm = !_hideConfirm),
+                      ),
+                      if (_confirm.text.isNotEmpty &&
+                          _confirm.text != _new.text)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                            'Las contraseñas no coinciden',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.red,
+                            ),
+                          ),
+                        ),
+                      if (_new.text.isNotEmpty && _new.text.length < 8)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                            'La contraseña debe tener al menos 8 caracteres',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.red,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.red,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 18),
+                KButton(
+                  text: _loading
+                      ? 'Actualizando...'
+                      : 'Actualizar contraseña  →',
+                  onTap: _canSubmit ? _submit : null,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1223,8 +1777,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final items = [
       (Icons.language, 'Sitios'),
-      (Icons.vpn_key_outlined, 'Clave'),
-      (Icons.shield_outlined, 'Seguridad'),
+      (Icons.vpn_key_outlined, 'Claves'),
       (Icons.access_time, 'Actividad'),
       (Icons.person_outline, 'Perfil'),
     ];
@@ -1232,13 +1785,7 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: const [
-          SitesTab(),
-          KeysTab(),
-          SecurityTab(),
-          ActivityTab(),
-          ProfileTab(),
-        ],
+        children: const [SitesTab(), KeysTab(), ActivityTab(), ProfileTab()],
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -1470,7 +2017,7 @@ class SiteDetailPage extends StatelessWidget {
         showBack: true,
         eyebrow: 'Servicios',
         title: site.domain,
-        subtitle: 'Toca un servicio para cambiar su contraseña.',
+        subtitle: 'Consulta el estado de tus servicios.',
         child: ListenableBuilder(
           listenable: appState,
           builder: (context, _) => ListView(
@@ -1480,8 +2027,14 @@ class SiteDetailPage extends StatelessWidget {
                 ServiceTile(site: site, service: service),
                 const SizedBox(height: 12),
               ],
+              if (site.data['cpanel'] is Map) ...[
+                CpanelInfoCard(
+                  cpanel: Map<String, dynamic>.from(site.data['cpanel'] as Map),
+                ),
+                const SizedBox(height: 12),
+              ],
               const SizedBox(height: 4),
-              DownloadSitePdfButton(site: site),
+              DownloadSiteWordButton(site: site),
             ],
           ),
         ),
@@ -1490,15 +2043,229 @@ class SiteDetailPage extends StatelessWidget {
   }
 }
 
-class DownloadSitePdfButton extends StatefulWidget {
-  final Site site;
-  const DownloadSitePdfButton({super.key, required this.site});
+class CpanelInfoCard extends StatelessWidget {
+  final Map<String, dynamic> cpanel;
+  const CpanelInfoCard({super.key, required this.cpanel});
+
+  String _statusColor(Object? status) {
+    return switch (status?.toString()) {
+      'ok' => '#10B981',
+      'partial' => '#F59E0B',
+      'error' => '#EF4444',
+      _ => '#8A97AD',
+    };
+  }
+
+  String _limitLines(
+    List<Map<String, dynamic>> rows,
+    String Function(int) build,
+  ) {
+    const max = 8;
+    final values = [for (var i = 0; i < rows.length; i++) build(i)];
+    if (values.length <= max) return values.join('\n');
+    return '${values.take(max).join('\n')}\n+${values.length - max} más';
+  }
+
+  Widget _row(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 105,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 11.5, color: AppColors.ink),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
-  State<DownloadSitePdfButton> createState() => _DownloadSitePdfButtonState();
+  Widget build(BuildContext context) {
+    final status = cpanel['status'];
+    final statusColor = _statusColor(status);
+    final quota = _asMap(cpanel['quota']);
+    final domains = _asMapList(cpanel['domains']);
+    final emails = _asMapList(cpanel['emails']);
+    final ssl = _asMapList(cpanel['ssl']);
+    final errors = cpanel['sync_errors'];
+    final errorList = errors is List
+        ? errors
+              .map((e) => e.toString())
+              .where((e) => e.trim().isNotEmpty)
+              .toList()
+        : <String>[];
+
+    return KCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppColors.reqBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.cloud_outlined,
+                  color: AppColors.primary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'cPanel / Hosting real',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_docValue(cpanel['label'], fallback: 'cPanel')} · ${_docValue(cpanel['host'])}:${_docValue(cpanel['port'], fallback: '2083')}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Color(
+                    int.parse('FF${statusColor.substring(1)}', radix: 16),
+                  ).withAlpha(28),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  _cpanelStatusText(status),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(
+                      int.parse('FF${statusColor.substring(1)}', radix: 16),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (cpanel['username'] != null)
+            _row('Usuario', _docValue(cpanel['username'])),
+          if (cpanel['primary_domain'] != null)
+            _row('Dominio principal', _docValue(cpanel['primary_domain'])),
+          if (quota != null)
+            _row(
+              'Espacio',
+              '${_formatMb(quota['used_mb'])} / ${_formatMb(quota['limit_mb'])}'
+                  '${quota['percent'] == null ? '' : ' (${quota['percent']} %)'}',
+            ),
+          _row('Última sync', _docDate(cpanel['last_synced_at'])),
+          if (_docValue(cpanel['error'], fallback: '').isNotEmpty)
+            _row('Error', _docValue(cpanel['error'])),
+          if (domains.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Dominios',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _limitLines(
+                domains,
+                (i) =>
+                    '${_docValue(domains[i]['domain'])} (${_docValue(domains[i]['type'])})',
+              ),
+              style: const TextStyle(fontSize: 11.5, color: AppColors.ink),
+            ),
+          ],
+          if (emails.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Correos',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _limitLines(emails, (i) => _docValue(emails[i]['email'])),
+              style: const TextStyle(fontSize: 11.5, color: AppColors.ink),
+            ),
+          ],
+          if (ssl.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'SSL',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _limitLines(
+                ssl,
+                (i) =>
+                    '${_docValue(ssl[i]['domain'])} · ${_docValue(ssl[i]['issuer'])}',
+              ),
+              style: const TextStyle(fontSize: 11.5, color: AppColors.ink),
+            ),
+          ],
+          if (errorList.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              errorList.join('\n'),
+              style: const TextStyle(fontSize: 10.5, color: AppColors.orange),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
+class DownloadSiteWordButton extends StatefulWidget {
+  final Site site;
+  const DownloadSiteWordButton({super.key, required this.site});
+
+  @override
+  State<DownloadSiteWordButton> createState() => _DownloadSiteWordButtonState();
+}
+
+class _DownloadSiteWordButtonState extends State<DownloadSiteWordButton> {
   bool _saving = false;
   bool _sharing = false;
 
@@ -1512,28 +2279,28 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
     return 'informacion_$safeDomain';
   }
 
-  Future<void> _savePdf() async {
+  Future<void> _saveDocx() async {
     if (_busy) return;
     setState(() => _saving = true);
     try {
-      final file = await buildSitePdf(widget.site);
+      final file = await buildSiteDocx(widget.site);
 
       String? location;
       try {
         location = await FileSaver.instance.saveToDownloads(
           name: _safeName,
           file: file,
-          fileExtension: 'pdf',
-          mimeType: MimeType.pdf,
+          fileExtension: 'docx',
+          mimeType: MimeType.microsoftWord,
           subfolder: 'ViaComunicativa',
         );
       } catch (_) {
         location = await FileSaver.instance.saveAs(
           name: _safeName,
           file: file,
-          fileExtension: 'pdf',
-          mimeType: MimeType.pdf,
-          dialogTitle: 'Guardar PDF',
+          fileExtension: 'docx',
+          mimeType: MimeType.microsoftWord,
+          dialogTitle: 'Guardar Word',
         );
       }
 
@@ -1543,8 +2310,8 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
         SnackBar(
           content: Text(
             saved
-                ? 'PDF guardado en Descargas/ViaComunicativa.'
-                : 'No se guardó el PDF.',
+                ? 'Word guardado en Descargas/ViaComunicativa.'
+                : 'No se guardó el documento Word.',
           ),
         ),
       );
@@ -1552,7 +2319,9 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('No se pudo descargar el PDF. Inténtalo nuevamente.'),
+            content: Text(
+              'No se pudo descargar el Word. Inténtalo nuevamente.',
+            ),
           ),
         );
       }
@@ -1561,17 +2330,22 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
     }
   }
 
-  Future<void> _sharePdf() async {
+  Future<void> _shareDocx() async {
     if (_busy) return;
     setState(() => _sharing = true);
     try {
-      final file = await buildSitePdf(widget.site);
+      final file = await buildSiteDocx(widget.site);
       if (!mounted) return;
 
       final box = context.findRenderObject() as RenderBox?;
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path, mimeType: 'application/pdf')],
+          files: [
+            XFile(
+              file.path,
+              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            ),
+          ],
           subject: 'Información de ${widget.site.domain}',
           text: 'Información del sitio ${widget.site.domain} - ViaComunicativa',
           sharePositionOrigin: box == null
@@ -1582,14 +2356,16 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('PDF listo para compartir.')),
+          const SnackBar(content: Text('Word listo para compartir.')),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('No se pudo compartir el PDF. Inténtalo nuevamente.'),
+            content: Text(
+              'No se pudo compartir el Word. Inténtalo nuevamente.',
+            ),
           ),
         );
       }
@@ -1612,19 +2388,19 @@ class _DownloadSitePdfButtonState extends State<DownloadSitePdfButton> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FilledButton.icon(
-          onPressed: _busy ? null : _savePdf,
+          onPressed: _busy ? null : _saveDocx,
           icon: _saving ? _spinner() : const Icon(Icons.download_outlined),
-          label: Text(_saving ? 'Guardando PDF...' : 'Descargar PDF'),
+          label: Text(_saving ? 'Guardando Word...' : 'Descargar Word'),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: _busy ? null : _sharePdf,
+          onPressed: _busy ? null : _shareDocx,
           icon: _sharing ? _spinner() : const Icon(Icons.share_outlined),
-          label: Text(_sharing ? 'Preparando PDF...' : 'Compartir PDF'),
+          label: Text(_sharing ? 'Preparando Word...' : 'Compartir Word'),
         ),
         const SizedBox(height: 6),
         const Text(
-          'Se guarda en Descargas/ViaComunicativa o puedes compartirlo.',
+          'Se guarda como Word en Descargas/ViaComunicativa o puedes compartirlo.',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11, color: AppColors.muted),
         ),
@@ -1652,12 +2428,6 @@ class ServiceTile extends StatelessWidget {
               : 'Cambiada ${timeAgo(last).toLowerCase()}');
 
     return KCard(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ChangePasswordPage(site: site, service: service),
-        ),
-      ),
       child: Row(
         children: [
           Container(
@@ -1713,7 +2483,6 @@ class ServiceTile extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right, color: AppColors.muted),
         ],
       ),
     );
@@ -1721,7 +2490,7 @@ class ServiceTile extends StatelessWidget {
 }
 
 // =====================================================================
-//  TAB: CLAVE (todos los servicios, los más antiguos primero)
+//  TAB: CLAVES
 // =====================================================================
 class KeysTab extends StatelessWidget {
   const KeysTab({super.key});
@@ -1729,53 +2498,192 @@ class KeysTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return KPage(
-      eyebrow: 'Credenciales',
-      title: 'Cambia tus claves',
-      subtitle: 'Ordenadas de la más antigua a la más reciente.',
+      eyebrow: 'Contraseñas',
+      title: 'Gestiona tus claves',
+      subtitle: 'Cambia tu acceso a la app y las contraseñas de tus servicios.',
       child: ListenableBuilder(
         listenable: appState,
         builder: (context, _) {
-          final all = <(Site, Service)>[
-            for (final s in appState.sites)
-              for (final sv in s.services) (s, sv),
+          final children = <Widget>[
+            KCard(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const ChangeAccountPasswordPage(),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppColors.reqBg,
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: const Icon(
+                      Icons.lock_reset,
+                      color: AppColors.primary,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Contraseña de la app',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14.5,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          'Actualiza la contraseña con la que ingresas a ViaComunicativa.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, color: AppColors.muted),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Claves de tus servicios',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Los correos de cPanel se pueden cambiar aquí. Para otros servicios, envía una solicitud a ViaComunicativa.',
+              style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
           ];
-          all.sort((a, b) {
-            final ad =
-                a.$2.lastChange ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final bd =
-                b.$2.lastChange ?? DateTime.fromMillisecondsSinceEpoch(0);
-            return ad.compareTo(bd);
-          });
-          if (all.isEmpty) {
-            return const Center(
-              child: Text(
-                'No hay servicios para mostrar.',
-                style: TextStyle(fontSize: 13, color: AppColors.muted),
+
+          if (appState.sites.isEmpty) {
+            children.add(
+              const Padding(
+                padding: EdgeInsets.only(top: 24),
+                child: Center(
+                  child: Text(
+                    'No hay sitios ni servicios para mostrar.',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted),
+                  ),
+                ),
               ),
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
-            itemCount: all.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (_, i) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          for (final site in appState.sites) {
+            final cpanel = _asMap(site.data['cpanel']);
+            final emails = _asMapList(cpanel?['emails']);
+            final isWhm =
+                (cpanel?['credential_type']?.toString() ?? '') == 'whm';
+
+            if (!isWhm && emails.isEmpty) {
+              continue;
+            }
+
+            children.add(
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 6, top: 4),
+                child: Text(
+                  site.domain,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ),
+            );
+
+            if (isWhm) {
+              children.add(
                 Padding(
-                  padding: const EdgeInsets.only(left: 6, bottom: 6),
-                  child: Text(
-                    all[i].$1.domain,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.muted,
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: CpanelHostingActionsCard(site: site),
+                ),
+              );
+            }
+
+            for (final email in emails) {
+              final value = (email['email'] ?? '').toString();
+              if (value.isEmpty) continue;
+              children.add(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: KCard(
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            ChangeEmailPasswordPage(site: site, email: value),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: AppColors.reqBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.mail_outline,
+                            color: AppColors.primary,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                value,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: AppColors.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text(
+                                'Correo en cPanel · toca para cambiar la contraseña',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right, color: AppColors.muted),
+                      ],
                     ),
                   ),
                 ),
-                ServiceTile(site: all[i].$1, service: all[i].$2),
-              ],
-            ),
+              );
+            }
+          }
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
+            children: children,
           );
         },
       ),
@@ -1784,38 +2692,39 @@ class KeysTab extends StatelessWidget {
 }
 
 // =====================================================================
-//  CAMBIAR CONTRASEÑA DE UN SERVICIO
+//  CAMBIAR CONTRASEÑA DE CORREO CPANEL
 // =====================================================================
-class ChangePasswordPage extends StatefulWidget {
+class ChangeEmailPasswordPage extends StatefulWidget {
   final Site site;
-  final Service service;
-  const ChangePasswordPage({
+  final String email;
+  const ChangeEmailPasswordPage({
     super.key,
     required this.site,
-    required this.service,
+    required this.email,
   });
 
   @override
-  State<ChangePasswordPage> createState() => _ChangePasswordPageState();
+  State<ChangeEmailPasswordPage> createState() =>
+      _ChangeEmailPasswordPageState();
 }
 
-class _ChangePasswordPageState extends State<ChangePasswordPage> {
-  final _current = TextEditingController();
+class _ChangeEmailPasswordPageState extends State<ChangeEmailPasswordPage> {
   final _new = TextEditingController();
   final _confirm = TextEditingController();
-  bool _hideCurrent = true, _hideNew = true, _hideConfirm = true;
+  bool _hideNew = true, _hideConfirm = true;
+  bool _loading = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    for (final c in [_current, _new, _confirm]) {
+    for (final c in [_new, _confirm]) {
       c.addListener(() => setState(() {}));
     }
   }
 
   @override
   void dispose() {
-    _current.dispose();
     _new.dispose();
     _confirm.dispose();
     super.dispose();
@@ -1829,8 +2738,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
   int get _score =>
       [_hasLength, _hasUpper, _hasNumber, _hasSymbol].where((e) => e).length;
 
-  bool get _canSubmit =>
-      _current.text.isNotEmpty && _score >= 3 && _confirm.text == _new.text;
+  bool get _canSubmit => _score >= 3 && _confirm.text == _new.text && !_loading;
 
   String get _label {
     if (_pwd.isEmpty) return 'Sin evaluar';
@@ -1852,73 +2760,34 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
     };
   }
 
-  Future<bool> _askCode() async {
-    final ctrl = TextEditingController();
-    String? error;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: const Text('Verificación'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Enviamos un código de 6 dígitos a ${appState.userEmail}.\n(Demo: 123456)',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: InputDecoration(
-                  hintText: '------',
-                  errorText: error,
-                  counterText: '',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (ctrl.text == '123456') {
-                  Navigator.pop(ctx, true);
-                } else {
-                  setD(() => error = 'Código incorrecto');
-                }
-              },
-              child: const Text('Confirmar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    return ok ?? false;
-  }
-
   Future<void> _submit() async {
-    final verified = await _askCode();
-    if (!verified || !mounted) return;
+    if (!_canSubmit) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
-    // AQUÍ llamas a tu backend para cambiar la clave real del servicio.
-    appState.registerChange(widget.site, widget.service);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Contraseña de ${widget.service.name} actualizada correctamente',
+    try {
+      await appState.changeEmailPassword(widget.site, widget.email, _new.text);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Contraseña del correo actualizada correctamente.'),
         ),
-      ),
-    );
-    Navigator.pop(context);
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e is ApiException
+              ? e.message
+              : 'No se pudo actualizar la contraseña del correo.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -1927,22 +2796,20 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
       body: KPage(
         showBack: true,
         eyebrow: widget.site.domain,
-        title: 'Clave de ${widget.service.name}',
-        subtitle: 'Protege este servicio con una clave nueva y segura.',
+        title: 'Contraseña de correo',
+        subtitle: widget.email,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
           child: Column(
             children: [
-              KCard(
-                child: KPasswordField(
-                  label: 'Contraseña actual',
-                  hint: 'Tu contraseña actual',
-                  controller: _current,
-                  hidden: _hideCurrent,
-                  onToggle: () => setState(() => _hideCurrent = !_hideCurrent),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Se cambiará la contraseña real de esta cuenta de correo en cPanel.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
                 ),
               ),
-              const SizedBox(height: 14),
               KCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1983,9 +2850,22 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
               ),
               const SizedBox(height: 16),
               _requirementsCard(),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.red,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 18),
               KButton(
-                text: 'Actualizar contraseña  →',
+                text: _loading ? 'Actualizando...' : 'Actualizar contraseña  →',
                 onTap: _canSubmit ? _submit : null,
               ),
             ],
@@ -2140,87 +3020,337 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
   }
 }
 
-// =====================================================================
-//  TAB: SEGURIDAD
-// =====================================================================
-class SecurityTab extends StatelessWidget {
-  const SecurityTab({super.key});
+class CpanelHostingActionsCard extends StatefulWidget {
+  final Site site;
+  const CpanelHostingActionsCard({super.key, required this.site});
+
+  @override
+  State<CpanelHostingActionsCard> createState() =>
+      _CpanelHostingActionsCardState();
+}
+
+class _CpanelHostingActionsCardState extends State<CpanelHostingActionsCard> {
+  bool _loading = false;
+
+  void _openAccountPassword() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChangeCpanelAccountPasswordPage(site: widget.site),
+      ),
+    );
+  }
+
+  Future<void> _toggleSuspension(bool suspend) async {
+    final controller = TextEditingController();
+    String? error;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(suspend ? 'Suspender hosting' : 'Reactivar hosting'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                suspend
+                    ? 'Esto suspenderá temporalmente el hosting del sitio. Ingresa tu contraseña de la app para confirmar.'
+                    : 'Ingresa tu contraseña de la app para confirmar la reactivación.',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                decoration: InputDecoration(
+                  hintText: 'Contraseña de la app',
+                  errorText: error,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.isEmpty) {
+                  setDialogState(() => error = 'Ingresa tu contraseña');
+                } else {
+                  Navigator.pop(ctx, controller.text);
+                }
+              },
+              child: Text(suspend ? 'Suspender' : 'Reactivar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (password == null || !mounted) return;
+
+    setState(() => _loading = true);
+    try {
+      await appState.setCpanelSuspended(widget.site, password, suspend);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            suspend
+                ? 'Hosting suspendido correctamente.'
+                : 'Hosting reactivado correctamente.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is ApiException ? e.message : 'No se pudo completar la acción.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return KPage(
-      eyebrow: 'Seguridad',
-      title: 'Protege tu cuenta',
-      subtitle: 'Configura capas extra de protección.',
-      child: ListenableBuilder(
-        listenable: appState,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
-          children: [
-            KCard(
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Verificación en dos pasos',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: const Text(
-                      'Pide un código al cambiar credenciales',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    value: appState.twoFactor,
-                    onChanged: appState.toggle2FA,
-                  ),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Huella / rostro',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: const Text(
-                      'Desbloquea la app con biometría',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    value: appState.biometric,
-                    onChanged: appState.toggleBiometric,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            KCard(
-              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Se cerraron las demás sesiones (demo)'),
+    return KCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppColors.reqBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.cloud_outlined,
+                  color: AppColors.primary,
+                  size: 20,
                 ),
               ),
-              child: const Row(
-                children: [
-                  Icon(Icons.devices_other, color: AppColors.primary),
-                  SizedBox(width: 14),
-                  Expanded(
-                    child: Text(
-                      'Cerrar sesión en otros dispositivos',
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Hosting / Cuenta cPanel',
                       style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: AppColors.ink,
                       ),
                     ),
-                  ),
-                  Icon(Icons.chevron_right, color: AppColors.muted),
-                ],
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Administrado por ViaComunicativa mediante WHM',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _loading ? null : _openAccountPassword,
+                icon: const Icon(Icons.lock_reset, size: 17),
+                label: const Text('Cambiar clave cPanel'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _loading ? null : () => _toggleSuspension(true),
+                icon: const Icon(Icons.pause_circle_outline, size: 17),
+                label: const Text('Suspender'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _loading ? null : () => _toggleSuspension(false),
+                icon: const Icon(Icons.play_circle_outline, size: 17),
+                label: const Text('Reactivar'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ChangeCpanelAccountPasswordPage extends StatefulWidget {
+  final Site site;
+  const ChangeCpanelAccountPasswordPage({super.key, required this.site});
+
+  @override
+  State<ChangeCpanelAccountPasswordPage> createState() =>
+      _ChangeCpanelAccountPasswordPageState();
+}
+
+class _ChangeCpanelAccountPasswordPageState
+    extends State<ChangeCpanelAccountPasswordPage> {
+  final _current = TextEditingController();
+  final _new = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _hideCurrent = true, _hideNew = true, _hideConfirm = true;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final c in [_current, _new, _confirm]) {
+      c.addListener(() => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _new.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  bool get _canSubmit =>
+      _current.text.isNotEmpty &&
+      _new.text.length >= 8 &&
+      _confirm.text == _new.text &&
+      !_loading;
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await appState.changeCpanelAccountPassword(
+        widget.site,
+        _current.text,
+        _new.text,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Contraseña de cPanel actualizada correctamente.'),
+        ),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e is ApiException
+              ? e.message
+              : 'No se pudo actualizar la contraseña de cPanel.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: KPage(
+        showBack: true,
+        eyebrow: widget.site.domain,
+        title: 'Contraseña de cuenta cPanel',
+        subtitle: 'Cambia el acceso principal de tu hosting en WHM.',
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Ingresa tu contraseña de la app para confirmar el cambio.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                ),
+              ),
+              KCard(
+                child: KPasswordField(
+                  label: 'Contraseña actual de la app',
+                  hint: 'Tu contraseña de acceso a la app',
+                  controller: _current,
+                  hidden: _hideCurrent,
+                  onToggle: () => setState(() => _hideCurrent = !_hideCurrent),
+                ),
+              ),
+              const SizedBox(height: 14),
+              KCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    KPasswordField(
+                      label: 'Nueva contraseña de cPanel',
+                      hint: 'Mínimo 8 caracteres',
+                      controller: _new,
+                      hidden: _hideNew,
+                      onToggle: () => setState(() => _hideNew = !_hideNew),
+                    ),
+                    const SizedBox(height: 16),
+                    KPasswordField(
+                      label: 'Confirmar nueva contraseña',
+                      hint: 'Repite la contraseña',
+                      controller: _confirm,
+                      hidden: _hideConfirm,
+                      onToggle: () =>
+                          setState(() => _hideConfirm = !_hideConfirm),
+                    ),
+                    if (_confirm.text.isNotEmpty && _confirm.text != _new.text)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Las contraseñas no coinciden',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.red,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.red,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 18),
+              KButton(
+                text: _loading
+                    ? 'Actualizando...'
+                    : 'Actualizar contraseña de cPanel  →',
+                onTap: _canSubmit ? _submit : null,
+              ),
+            ],
+          ),
         ),
       ),
     );

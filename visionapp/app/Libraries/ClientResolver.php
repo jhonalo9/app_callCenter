@@ -6,13 +6,11 @@ use Config\Database;
 
 class ClientResolver
 {
-    private $soporte;
-    private $sistema;
+    private $db;
 
     public function __construct()
     {
-        $this->soporte = Database::connect('soporte');
-        $this->sistema = Database::connect('sistema');
+        $this->db = Database::connect('viacomunicativa');
     }
 
     /**
@@ -36,109 +34,67 @@ class ClientResolver
             return $this->notFound('');
         }
 
-        $lower      = strtolower($raw);
-        $isEmail    = filter_var($raw, FILTER_VALIDATE_EMAIL) !== false;
-        $isDomain   = ! $isEmail && $this->looksLikeDomain($raw);
-        $domainKey  = $isDomain ? $this->normalizeDomainKey($raw) : null;
+        $lower       = strtolower($raw);
+        $isEmail     = filter_var($raw, FILTER_VALIDATE_EMAIL) !== false;
+        $isDomain    = ! $isEmail && $this->looksLikeDomain($raw);
+        $domainKey   = $isDomain ? $this->normalizeDomainKey($raw) : null;
         $inputPhones = (! $isEmail && ! $isDomain) ? phoneCandidates($raw) : [];
 
-        $updates = $this->soporte->table('updates')
-            ->select('id, domain, phone, email, domain_provider, provider, execution_date, expiration_date, category, created_at')
-            ->where('category', 'client')
+        $sites = $this->db->table('sites')
+            ->select('id, client_name, domain_name, domain_key, emails, corporate_emails, contact_email, phone, update_phone, last_whatsapp_recipient')
             ->get()
             ->getResultArray();
 
-        $matchedUpdates = [];
+        $matchedRows = [];
 
-        foreach ($updates as $update) {
-            if ($isEmail && in_array($lower, $this->extractEmails($update['email'] ?? null), true)) {
-                $matchedUpdates[] = $update;
+        foreach ($sites as $site) {
+            if ($isEmail && in_array($lower, $this->rowEmails($site), true)) {
+                $matchedRows[] = $site;
                 continue;
             }
 
-            if ($domainKey !== null && $this->normalizeDomainKey($update['domain'] ?? null) === $domainKey) {
-                $matchedUpdates[] = $update;
+            $siteKey = $this->normalizeDomainKey((string) ($site['domain_name'] ?? $site['domain_key'] ?? ''));
+            if ($domainKey !== null && $siteKey === $domainKey) {
+                $matchedRows[] = $site;
                 continue;
             }
 
-            if ($inputPhones !== [] && array_intersect($inputPhones, phoneCandidates($update['phone'] ?? null)) !== []) {
-                $matchedUpdates[] = $update;
+            if ($inputPhones !== []) {
+                $sitePhones = array_merge(
+                    phoneCandidates($site['phone'] ?? null),
+                    phoneCandidates($site['update_phone'] ?? null)
+                );
+
+                if (array_intersect($inputPhones, $sitePhones) !== []) {
+                    $matchedRows[] = $site;
+                }
             }
         }
 
-        $domains        = [];
-        $domainRows     = [];
+        if ($matchedRows === []) {
+            return $this->notFound($raw);
+        }
 
-        if ($matchedUpdates !== []) {
-            foreach ($matchedUpdates as $update) {
-                $domain = strtolower(trim((string) ($update['domain'] ?? '')));
-                if ($domain !== '') {
-                    $domains[] = $domain;
-                }
-            }
-            $domains    = array_values(array_unique($domains));
-            $domainRows = $this->getDomainRows($domains);
-        } else {
-            $allDomains = $this->sistema->table('domains')
-                ->select('id, client_name, domain_name, emails, corporate_emails, phone, status, expiration_date')
-                ->get()
-                ->getResultArray();
-
-            foreach ($allDomains as $domainRow) {
-                $match = false;
-
-                if ($isEmail) {
-                    $emails = array_merge(
-                        $this->extractEmails($domainRow['emails'] ?? null),
-                        $this->extractEmails($domainRow['corporate_emails'] ?? null)
-                    );
-                    if (in_array($lower, $emails, true)) {
-                        $match = true;
-                    }
-                }
-
-                if (! $match && $domainKey !== null && $this->normalizeDomainKey($domainRow['domain_name'] ?? null) === $domainKey) {
-                    $match = true;
-                }
-
-                if ($match) {
-                    $domainRows[] = $domainRow;
-                }
-            }
-
-            if ($domainRows !== []) {
-                foreach ($domainRows as $domainRow) {
-                    $domain = strtolower(trim((string) ($domainRow['domain_name'] ?? '')));
-                    if ($domain !== '') {
-                        $domains[] = $domain;
-                    }
-                }
-                $domains = array_values(array_unique($domains));
+        $domains = [];
+        foreach ($matchedRows as $row) {
+            $key = $this->normalizeDomainKey((string) ($row['domain_name'] ?? $row['domain_key'] ?? ''));
+            if ($key !== null && $key !== '') {
+                $domains[] = $key;
             }
         }
+        $domains = array_values(array_unique($domains));
 
         if ($domains === []) {
             return $this->notFound($raw);
         }
-
-        if ($domainRows === []) {
-            $domainRows = $this->getDomainRows($domains);
-        }
-
-        $domainKeys    = array_values(array_filter(array_map(fn ($d) => $this->normalizeDomainKey($d), $domains)));
-        $domainUpdates = array_values(array_filter($updates, function (array $update) use ($domainKeys): bool {
-            $key = $this->normalizeDomainKey($update['domain'] ?? null);
-
-            return $key !== null && in_array($key, $domainKeys, true);
-        }));
 
         $emailForDelivery = null;
 
         if ($isEmail) {
             $emailForDelivery = $lower;
         } else {
-            foreach (array_merge($matchedUpdates, $domainUpdates) as $update) {
-                $candidate = strtolower(trim((string) ($update['email'] ?? '')));
+            foreach ($matchedRows as $row) {
+                $candidate = strtolower(trim((string) ($row['contact_email'] ?? '')));
                 if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL) !== false) {
                     $emailForDelivery = $candidate;
                     break;
@@ -146,11 +102,8 @@ class ClientResolver
             }
 
             if ($emailForDelivery === null) {
-                foreach ($domainRows as $domainRow) {
-                    $emails = array_merge(
-                        $this->extractEmails($domainRow['emails'] ?? null),
-                        $this->extractEmails($domainRow['corporate_emails'] ?? null)
-                    );
+                foreach ($matchedRows as $row) {
+                    $emails = $this->rowEmails($row);
                     if ($emails !== []) {
                         $emailForDelivery = $emails[0];
                         break;
@@ -162,11 +115,13 @@ class ClientResolver
         $preferredPhone = $this->findPreferredPhone($domains);
 
         $fallbackPhone = null;
-        foreach (array_merge($matchedUpdates, $domainUpdates) as $update) {
-            $candidates = phoneCandidates($update['phone'] ?? null);
-            if ($candidates !== []) {
-                $fallbackPhone = $candidates[0];
-                break;
+        foreach ($matchedRows as $row) {
+            foreach (['phone', 'update_phone', 'last_whatsapp_recipient'] as $field) {
+                $candidates = phoneCandidates($row[$field] ?? null);
+                if ($candidates !== []) {
+                    $fallbackPhone = $candidates[0];
+                    break 2;
+                }
             }
         }
 
@@ -200,7 +155,21 @@ class ClientResolver
      */
     public function getClientName(array $domains): ?string
     {
-        foreach ($this->getDomainRows($domains) as $row) {
+        $keys = $this->domainKeys($domains);
+        if ($keys === []) {
+            return null;
+        }
+
+        $placeholders = implode(',', array_fill(0, count($keys), '?'));
+
+        $rows = $this->db->query(
+            "SELECT client_name
+             FROM sites
+             WHERE domain_key IN ({$placeholders})",
+            $keys
+        )->getResultArray();
+
+        foreach ($rows as $row) {
             $name = trim((string) ($row['client_name'] ?? ''));
             if ($name !== '') {
                 return $name;
@@ -262,22 +231,35 @@ class ClientResolver
     }
 
     /**
-     * @param list<string> $domains
+     * @param array<string, mixed> $row
+     *
+     * @return list<string>
      */
-    private function getDomainRows(array $domains): array
+    private function rowEmails(array $row): array
     {
-        if ($domains === []) {
-            return [];
+        return array_values(array_unique(array_merge(
+            $this->extractEmails($row['contact_email'] ?? null),
+            $this->extractEmails($row['emails'] ?? null),
+            $this->extractEmails($row['corporate_emails'] ?? null)
+        )));
+    }
+
+    /**
+     * @param list<string> $domains
+     *
+     * @return list<string>
+     */
+    private function domainKeys(array $domains): array
+    {
+        $keys = [];
+        foreach ($domains as $domain) {
+            $key = $this->normalizeDomainKey((string) $domain);
+            if ($key !== null && $key !== '') {
+                $keys[] = $key;
+            }
         }
 
-        $placeholders = implode(',', array_fill(0, count($domains), '?'));
-
-        return $this->sistema->query(
-            "SELECT id, client_name, domain_name, emails, corporate_emails, phone, status, expiration_date, hosting_info, plugins
-             FROM domains
-             WHERE LOWER(TRIM(domain_name)) IN ({$placeholders})",
-            $domains
-        )->getResultArray();
+        return array_values(array_unique($keys));
     }
 
     /**
@@ -285,23 +267,22 @@ class ClientResolver
      */
     private function findPreferredPhone(array $domains): ?string
     {
-        if ($domains === []) {
+        $keys = $this->domainKeys($domains);
+        if ($keys === []) {
             return null;
         }
 
-        $placeholders = implode(',', array_fill(0, count($domains), '?'));
+        $placeholders = implode(',', array_fill(0, count($keys), '?'));
 
-        $rows = $this->soporte->query(
-            "SELECT recipient
-             FROM message_logs
-             WHERE channel = 'whatsapp'
-               AND LOWER(TRIM(domain)) IN ({$placeholders})
-             ORDER BY created_at DESC, id DESC",
-            $domains
+        $rows = $this->db->query(
+            "SELECT last_whatsapp_recipient
+             FROM sites
+             WHERE domain_key IN ({$placeholders})",
+            $keys
         )->getResultArray();
 
         foreach ($rows as $row) {
-            $raw = $row['recipient'] ?? null;
+            $raw = $row['last_whatsapp_recipient'] ?? null;
 
             $normalized = normalizePhone($raw);
             if ($normalized !== null) {

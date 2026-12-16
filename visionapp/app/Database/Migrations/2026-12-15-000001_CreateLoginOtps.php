@@ -15,7 +15,7 @@ class CreateLoginOtps extends Migration
                 'unsigned'       => true,
                 'auto_increment' => true,
             ],
-            'email' => [
+            'identifier' => [
                 'type'       => 'VARCHAR',
                 'constraint' => 190,
             ],
@@ -56,7 +56,7 @@ class CreateLoginOtps extends Migration
         ]);
 
         $this->forge->addKey('id', true);
-        $this->forge->addKey('email');
+        $this->forge->addKey('identifier');
         $this->forge->addKey('expires_at');
         $this->forge->createTable('login_otps', true);
     }

@@ -3,130 +3,151 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Libraries\ClientResolver;
+use App\Libraries\AccountService;
+use App\Libraries\AuthContext;
 use App\Libraries\JwtService;
-use App\Libraries\OtpSender;
-use App\Models\LoginOtpModel;
-use Config\Keynova;
 use CodeIgniter\HTTP\ResponseInterface;
 
 class AuthController extends BaseController
 {
-    private const GENERIC_OTP_MESSAGE = 'Si el correo está registrado, recibirás un código.';
-
     public function options(): ResponseInterface
     {
         return $this->response->setStatusCode(204);
     }
 
-    public function requestOtp(): ResponseInterface
+    public function login(): ResponseInterface
     {
         $data       = $this->getInputData();
-        $identifier = trim((string) ($data['email'] ?? $data['identifier'] ?? $data['domain'] ?? $data['phone'] ?? ''));
+        $identifier = trim((string) ($data['identifier'] ?? $data['email'] ?? $data['username'] ?? ''));
+        $password   = (string) ($data['password'] ?? '');
 
-        if ($identifier === '') {
-            return $this->error(400, 'Debes indicar un correo, dominio o teléfono.');
+        if ($identifier === '' || $password === '') {
+            return $this->error(400, 'Debes indicar tu usuario y contraseña.');
         }
 
-        $config   = config('Keynova');
-        $loginKey = otpIdentifierKey($identifier);
-        $model    = new LoginOtpModel();
+        $config  = config('Keynova');
+        $service = new AccountService();
+        $record  = $service->findForLogin($identifier);
 
-        $windowStart = date('Y-m-d H:i:s', time() - ($config->otpRateLimitWindowMinutes * 60));
-        $recentCount = $model->where('email', $loginKey)
-            ->where('created_at >=', $windowStart)
-            ->countAllResults();
-
-        if ($recentCount >= $config->otpRateLimitMax) {
-            return $this->error(429, 'Has solicitado demasiados códigos. Intenta nuevamente en unos minutos.');
+        if ($record === null) {
+            return $this->error(401, 'Usuario o contraseña incorrectos.');
         }
 
-        $resolved = (new ClientResolver())->resolve($identifier);
+        $now = time();
 
-        if (! $resolved['matched'] || $resolved['destination'] === null || $resolved['channel'] === null) {
-            return $this->genericOtpResponse();
+        if (! empty($record['locked_until']) && strtotime((string) $record['locked_until']) > $now) {
+            return $this->error(429, 'Demasiados intentos fallidos. Intenta nuevamente más tarde.');
         }
 
-        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $now  = time();
+        if (! (bool) $record['is_active']) {
+            return $this->error(401, 'Usuario o contraseña incorrectos.');
+        }
 
-        $model->insert([
-            'email'       => $loginKey,
-            'code_hash'   => password_hash($code, PASSWORD_DEFAULT),
-            'channel'     => $resolved['channel'],
-            'destination' => $resolved['destination'],
-            'domain_ids'  => json_encode($resolved['domain_ids'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'attempts'    => 0,
-            'expires_at'  => date('Y-m-d H:i:s', $now + ($config->otpTtlMinutes * 60)),
-            'used_at'     => null,
-            'created_at'  => date('Y-m-d H:i:s', $now),
+        if (! password_verify($password, (string) $record['password_hash'])) {
+            $attempts = (int) $record['failed_attempts'] + 1;
+            $update   = [
+                'failed_attempts' => $attempts,
+                'updated_at'      => date('Y-m-d H:i:s', $now),
+            ];
+
+            if ($attempts >= $config->passwordMaxAttempts) {
+                $update['locked_until']   = date('Y-m-d H:i:s', $now + ($config->passwordLockMinutes * 60));
+                $update['failed_attempts'] = 0;
+            }
+
+            $service->updateAccount((int) $record['id'], $update);
+
+            if (isset($update['locked_until'])) {
+                return $this->error(429, 'Demasiados intentos fallidos. Intenta nuevamente más tarde.');
+            }
+
+            return $this->error(401, 'Usuario o contraseña incorrectos.');
+        }
+
+        $service->updateAccount((int) $record['id'], [
+            'failed_attempts' => 0,
+            'locked_until'    => null,
+            'last_login_at'   => date('Y-m-d H:i:s', $now),
+            'updated_at'      => date('Y-m-d H:i:s', $now),
         ]);
 
-        $sender = new OtpSender($config);
-
-        if ($resolved['channel'] === 'whatsapp') {
-            $sender->sendWhatsApp($resolved['destination'], $code);
-        } else {
-            $sender->sendEmail($resolved['destination'], $code);
-        }
-
-        return $this->genericOtpResponse();
-    }
-
-    public function verifyOtp(): ResponseInterface
-    {
-        $data    = $this->getInputData();
-        $rawKey  = $data['email'] ?? $data['identifier'] ?? '';
-        $loginKey = otpIdentifierKey((string) $rawKey);
-
-        $rawCode = $data['code'] ?? '';
-        if (is_int($rawCode)) {
-            $code = str_pad((string) $rawCode, 6, '0', STR_PAD_LEFT);
-        } else {
-            $code = trim((string) $rawCode);
-        }
-
-        if ($loginKey === '' || $code === '') {
-            return $this->error(400, 'Debes indicar el correo y el código.');
-        }
-
-        $config = config('Keynova');
-        $model  = new LoginOtpModel();
-
-        $otp = $model->where('email', $loginKey)
-            ->where('used_at', null)
-            ->where('expires_at >', date('Y-m-d H:i:s'))
-            ->orderBy('id', 'DESC')
-            ->first();
-
-        if ($otp === null) {
-            return $this->error(401, 'Código inválido o expirado.');
-        }
-
-        $attempts = (int) $otp['attempts'] + 1;
-        $model->update($otp['id'], ['attempts' => $attempts]);
-
-        if ($attempts > $config->otpMaxAttempts) {
-            return $this->error(429, 'Demasiados intentos fallidos. Solicita un nuevo código.');
-        }
-
-        if (! password_verify($code, $otp['code_hash'])) {
-            return $this->error(401, 'Código inválido o expirado.');
-        }
-
-        $model->update($otp['id'], ['used_at' => date('Y-m-d H:i:s')]);
-
-        $domainIds = json_decode((string) ($otp['domain_ids'] ?? '[]'), true);
-        if (! is_array($domainIds)) {
-            $domainIds = [];
-        }
-
-        $token = (new JwtService($config))->encode((string) $otp['email'], array_values($domainIds));
+        $accountId   = (int) $record['id'];
+        $domainKeys  = $service->getDomainKeys($accountId);
+        $mustChange  = (bool) $record['must_change_password'];
+        $subject     = (string) $record['identifier_value'];
+        $token       = (new JwtService($config))->encode($subject, $domainKeys, $accountId, $mustChange);
 
         return $this->response->setJSON([
-            'ok'    => true,
-            'token' => $token,
-            'email' => $otp['email'],
+            'ok'                   => true,
+            'token'                => $token,
+            'identifier'           => $subject,
+            'email'                => $subject,
+            'name'                 => (string) $record['display_name'],
+            'domains_count'        => count($domainKeys),
+            'must_change_password' => $mustChange,
+        ]);
+    }
+
+    public function changePassword(): ResponseInterface
+    {
+        $auth = AuthContext::get();
+
+        if ($auth === null || $auth['account_id'] <= 0) {
+            return $this->error(401, 'No autenticado.');
+        }
+
+        $data            = $this->getInputData();
+        $currentPassword = (string) ($data['current_password'] ?? '');
+        $newPassword     = (string) ($data['new_password'] ?? '');
+
+        if ($currentPassword === '' || $newPassword === '') {
+            return $this->error(400, 'Debes indicar la contraseña actual y la nueva contraseña.');
+        }
+
+        if (strlen($newPassword) < 8) {
+            return $this->error(400, 'La nueva contraseña debe tener al menos 8 caracteres.');
+        }
+
+        $service = new AccountService();
+        $account = $service->findById($auth['account_id']);
+
+        if ($account === null || ! (bool) $account['is_active']) {
+            return $this->error(401, 'Cuenta no disponible.');
+        }
+
+        if (! password_verify($currentPassword, (string) $account['password_hash'])) {
+            return $this->error(400, 'La contraseña actual no es correcta.');
+        }
+
+        if (password_verify($newPassword, (string) $account['password_hash'])) {
+            return $this->error(400, 'La nueva contraseña debe ser diferente a la actual.');
+        }
+
+        $service->updateAccount((int) $account['id'], [
+            'password_hash'        => password_hash($newPassword, PASSWORD_DEFAULT),
+            'must_change_password' => 0,
+            'failed_attempts'      => 0,
+            'locked_until'         => null,
+            'updated_at'           => date('Y-m-d H:i:s'),
+        ]);
+
+        $domainKeys = $service->getDomainKeys((int) $account['id']);
+        $token      = (new JwtService())->encode(
+            (string) $auth['identifier'],
+            $domainKeys,
+            (int) $account['id'],
+            false
+        );
+
+        return $this->response->setJSON([
+            'ok'                   => true,
+            'token'                => $token,
+            'identifier'           => (string) $auth['identifier'],
+            'email'                => (string) $auth['identifier'],
+            'name'                 => (string) $account['display_name'],
+            'domains_count'        => count($domainKeys),
+            'must_change_password' => false,
+            'message'              => 'Contraseña actualizada correctamente.',
         ]);
     }
 
@@ -148,14 +169,6 @@ class AuthController extends BaseController
         $post = $this->request->getPost();
 
         return is_array($post) ? $post : [];
-    }
-
-    private function genericOtpResponse(): ResponseInterface
-    {
-        return $this->response->setJSON([
-            'ok'      => true,
-            'message' => self::GENERIC_OTP_MESSAGE,
-        ]);
     }
 
     private function error(int $status, string $message): ResponseInterface

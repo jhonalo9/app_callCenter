@@ -6,7 +6,7 @@ use CodeIgniter\Model;
 
 class LoginOtpModel extends Model
 {
-    protected $DBGroup = 'soporte';
+    protected $DBGroup = 'viacomunicativa';
 
     protected $table            = 'login_otps';
     protected $primaryKey       = 'id';
@@ -16,7 +16,7 @@ class LoginOtpModel extends Model
     protected $protectFields    = true;
 
     protected $allowedFields = [
-        'email',
+        'identifier',
         'code_hash',
         'channel',
         'destination',

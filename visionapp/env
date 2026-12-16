@@ -53,7 +53,7 @@
 # ENCRYPTION
 #--------------------------------------------------------------------
 
-# encryption.key =
+# encryption.key = hex2bin:GENERA_UNA_CLAVE_ALEATORIA_DE_64_CARACTERES_HEX
 
 #--------------------------------------------------------------------
 # SESSION
