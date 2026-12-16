@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViaComunicativa · Panel de administración</title>
+<style>
+:root{
+  --bg:#f3f5fa;--card:#fff;--ink:#0f172a;--muted:#6b7a93;--line:#e6ebf3;
+  --side:#0c0f24;--side-ink:#c5cee4;--primary:#2563eb;--pink:#ec4899;--purple:#8b5cf6;
+  --ok:#0e9f6e;--warn:#d97706;--bad:#dc2626;--chip:#eef3fd;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0b0e1c;--card:#141830;--ink:#e8edf8;--muted:#94a3c0;--line:#242a4a;--chip:#1c2347;--side:#070914}
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;display:flex;min-height:100vh}
+aside{width:230px;background:var(--side);color:var(--side-ink);padding:20px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
+.logo{display:flex;align-items:center;gap:8px;color:#fff;font-weight:800;letter-spacing:.01em;margin:0 8px 22px;font-size:15px}
+.logo img{height:32px;width:auto;display:block}
+nav button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:10px;cursor:pointer;color:var(--side-ink)}
+nav button:hover{background:#ffffff12}
+nav button:focus-visible{outline:2px solid var(--purple)}
+nav button.on{background:linear-gradient(90deg,#8b5cf633,#2563eb22);color:#fff;font-weight:600}
+nav .count{margin-left:auto;background:var(--pink);color:#fff;border-radius:20px;font-size:11px;padding:1px 7px}
+.me{margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px 8px;border-top:1px solid #ffffff18}
+.av{width:34px;height:34px;border-radius:50%;background:#232a4a;color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700}
+main{flex:1;min-width:0;padding:26px 30px 40px}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{margin:0;font-size:26px;letter-spacing:-.02em}
+.sub{color:var(--muted);margin-top:4px}
+input[type=search],select{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit}
+input[type=search]{width:260px;max-width:100%}
+.grid{display:grid;gap:16px}
+.kpis{grid-template-columns:repeat(4,1fr);margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{margin:0 0 12px;font-size:15px}
+.kpi b{display:block;font-size:30px;letter-spacing:-.02em;margin-top:6px}
+.kpi span{color:var(--muted);font-size:13px}
+.kpi small{font-size:12px}
+.two{grid-template-columns:1.2fr 1fr}
+.row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.ic{width:36px;height:36px;border-radius:11px;background:var(--chip);display:grid;place-items:center;flex:none}
+.grow{flex:1;min-width:0}
+.grow b{display:block}
+.grow span{color:var(--muted);font-size:12.5px}
+.tag{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ok{background:#0e9f6e1f;color:var(--ok)}.warn{background:#d977061f;color:var(--warn)}.bad{background:#dc26261f;color:var(--bad)}.info{background:var(--chip);color:var(--primary)}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+.scroll{overflow-x:auto}
+.btn{border:0;border-radius:9px;padding:7px 12px;font:inherit;font-weight:600;cursor:pointer;background:linear-gradient(90deg,var(--purple),var(--primary));color:#fff}
+.btn.ghost{background:var(--chip);color:var(--primary)}
+.btn:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+.note{display:flex;gap:12px;background:var(--chip);border-radius:14px;padding:14px 16px;margin-top:16px;color:var(--ink)}
+.note div{color:var(--muted);font-size:13px}
+.bar{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--pink),var(--purple),var(--primary))}
+section{display:none}section.on{display:block}
+.detail{margin-top:16px}
+.svc{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.svc .card{padding:14px}
+.empty{text-align:center;color:var(--muted);padding:26px}
+@media (max-width:1000px){.kpis{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
+@media (max-width:760px){
+  body{flex-direction:column}
+  aside{width:100%;height:auto;position:static;flex-direction:row;flex-wrap:wrap;padding:12px}
+  .logo{margin:0 10px 0 4px}.me{display:none}
+  nav{display:flex;gap:4px;overflow-x:auto}
+  nav button{width:auto;white-space:nowrap}
+  main{padding:20px 16px 32px}
+}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo"><img src="assets/images/logo.png" alt="ViaComunicativa">ViaComunicativa</div>
+  <nav id="nav" aria-label="Secciones">
+    <button data-v="resumen" class="on">▦ Resumen</button>
+    <button data-v="clientes">👥 Clientes</button>
+    <button data-v="solicitudes">✉ Solicitudes <span class="count" id="pend">0</span></button>
+    <button data-v="auditoria">🕘 Auditoría</button>
+  </nav>
+  <div class="me"><div class="av">SM</div><div><b style="color:#fff">Sofía M.</b><br><span style="font-size:12px">Administradora</span></div></div>
+</aside>
+
+<main>
+<!-- RESUMEN -->
+<section id="resumen" class="on">
+  <header class="top"><div><h1>Resumen de hoy</h1><div class="sub">Lo que necesita atención del equipo.</div></div></header>
+  <div class="grid kpis">
+    <div class="card kpi"><span>Clientes activos</span><b>48</b><small style="color:var(--ok)">+3 este mes</small></div>
+    <div class="card kpi"><span>Sitios en línea</span><b>61 / 63</b><small style="color:var(--bad)">2 caídos</small></div>
+    <div class="card kpi"><span>Cambios de clave hoy</span><b>14</b><small style="color:var(--muted)">92 esta semana</small></div>
+    <div class="card kpi"><span>Solicitudes pendientes</span><b id="kpend">0</b><small style="color:var(--warn)">Tiempo medio: 2 h 10 min</small></div>
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>Alertas urgentes</h2>
+      <div class="row"><div class="ic">🌐</div><div class="grow"><b>clinicasalud.pe</b><span>El dominio vence en 6 días</span></div><span class="tag bad">Vence pronto</span></div>
+      <div class="row"><div class="ic">⛔</div><div class="grow"><b>ferreteriaandina.com</b><span>Sitio sin respuesta desde las 07:40</span></div><span class="tag bad">Caído</span></div>
+      <div class="row"><div class="ic">🔒</div><div class="grow"><b>mitienda.com · Hosting</b><span>Clave sin cambiar hace 8 meses</span></div><span class="tag warn">Renovar</span></div>
+      <div class="row"><div class="ic">📜</div><div class="grow"><b>dentalsmile.pe</b><span>Certificado SSL vence en 12 días</span></div><span class="tag warn">Por vencer</span></div>
+    </div>
+    <div class="card"><h2>Salud de las claves</h2>
+      <div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between"><span>Cambiadas en los últimos 6 meses</span><b>78%</b></div><div class="bar"><i style="width:78%"></i></div></div>
+      <div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between"><span>Con verificación en dos pasos</span><b>64%</b></div><div class="bar"><i style="width:64%"></i></div></div>
+      <div><div style="display:flex;justify-content:space-between"><span>Solicitudes resueltas en menos de 4 h</span><b>91%</b></div><div class="bar"><i style="width:91%"></i></div></div>
+      <div class="note" style="margin-top:18px">🛡️<div><b style="color:var(--ink)">Las contraseñas no se muestran.</b><br>Los administradores ven fechas y estados, nunca la clave del cliente.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- CLIENTES -->
+<section id="clientes">
+  <header class="top"><div><h1>Clientes</h1><div class="sub">Busca por nombre, dominio o correo.</div></div><input type="search" id="q" placeholder="Buscar cliente…" aria-label="Buscar cliente"></header>
+  <div class="card scroll"><table><thead><tr><th>Cliente</th><th>Sitio</th><th>Servicios</th><th>Último cambio de clave</th><th>Estado</th></tr></thead><tbody id="ctb"></tbody></table></div>
+  <div class="card detail" id="cdet" hidden></div>
+</section>
+
+<!-- SOLICITUDES -->
+<section id="solicitudes">
+  <header class="top"><div><h1>Solicitudes</h1><div class="sub">Atiende los pedidos de los clientes.</div></div>
+    <select id="flt" aria-label="Filtrar"><option value="todas">Todas</option><option value="Nueva">Nuevas</option><option value="En proceso">En proceso</option><option value="Resuelta">Resueltas</option></select></header>
+  <div class="card scroll"><table><thead><tr><th>Cliente</th><th>Solicitud</th><th>Responsable</th><th>Estado</th><th></th></tr></thead><tbody id="rtb"></tbody></table></div>
+</section>
+
+<!-- AUDITORIA -->
+<section id="auditoria">
+  <header class="top"><div><h1>Auditoría</h1><div class="sub">Registro de acciones. No se puede editar ni borrar.</div></div></header>
+  <div class="card" id="aud"></div>
+</section>
+</main>
+
+<script>
+const clientes=[
+ {n:"Mi Tienda Online",c:"Rosa Quispe",d:"mitienda.com",s:["Dominio","Hosting","Panel web","Correo"],cl:"hace 12 días",e:"ok",et:"Al día"},
+ {n:"Clínica Salud",c:"Dr. Luis Paredes",d:"clinicasalud.pe",s:["Dominio","Hosting","Panel web"],cl:"hace 5 días",e:"bad",et:"Dominio por vencer"},
+ {n:"Ferretería Andina",c:"Mario Soto",d:"ferreteriaandina.com",s:["Dominio","Hosting"],cl:"hace 8 meses",e:"bad",et:"Sitio caído"},
+ {n:"Dental Smile",c:"Ana Rojas",d:"dentalsmile.pe",s:["Dominio","Hosting","Panel web","Correo"],cl:"hace 3 meses",e:"warn",et:"SSL por vencer"},
+ {n:"Café Cumbre",c:"Julia Vera",d:"cafecumbre.com",s:["Dominio","Hosting","Panel web"],cl:"hace 1 mes",e:"ok",et:"Al día"}
+];
+let sol=[
+ {c:"Clínica Salud",t:"Cambio de clave de hosting",r:"Carlos P.",e:"Nueva"},
+ {c:"Ferretería Andina",t:"No llega el código de verificación",r:"Sin asignar",e:"Nueva"},
+ {c:"Mi Tienda Online",t:"Recuperar acceso al panel web",r:"Lucía T.",e:"En proceso"},
+ {c:"Dental Smile",t:"Cambio de clave de correo",r:"Carlos P.",e:"En proceso"},
+ {c:"Café Cumbre",t:"Cambio de clave de dominio",r:"Lucía T.",e:"Resuelta"}
+];
+const aud=[
+ ["Carlos P.","Aprobó cambio de clave · Hosting","clinicasalud.pe","10:42","Oficina · 190.x.x.12"],
+ ["Julia Vera (cliente)","Cambió clave · Panel web","cafecumbre.com","10:15","Android · Cajamarca"],
+ ["Lucía T.","Envió código de verificación","mitienda.com","09:58","Oficina · 190.x.x.14"],
+ ["Sofía M.","Cambió rol de Carlos P. a Soporte técnico","Equipo","09:30","Oficina · 190.x.x.10"],
+ ["Sistema","Alerta: sitio sin respuesta","ferreteriaandina.com","07:40","Monitoreo"],
+ ["Rosa Quispe (cliente)","Inició sesión","mitienda.com","07:12","iPhone · Lima"]
+];
+const $=s=>document.querySelector(s);
+const cls={Nueva:"warn","En proceso":"info",Resuelta:"ok"};
+
+function pend(){const n=sol.filter(x=>x.e!=="Resuelta").length;$("#pend").textContent=n;$("#kpend").textContent=n}
+
+function drawClientes(){
+  const q=$("#q").value.toLowerCase();
+  const rows=clientes.map((x,i)=>({x,i})).filter(({x})=>(x.n+x.d+x.c).toLowerCase().includes(q));
+  $("#ctb").innerHTML=rows.length?rows.map(({x,i})=>`<tr data-i="${i}" style="cursor:pointer"><td><b>${x.n}</b><br><span style="color:var(--muted);font-size:12.5px">${x.c}</span></td><td>${x.d}</td><td>${x.s.length}</td><td>${x.cl}</td><td><span class="tag ${x.e}">${x.et}</span></td></tr>`).join(""):`<tr><td colspan="5" class="empty">No hay clientes que coincidan con la búsqueda.</td></tr>`;
+}
+function showCliente(i){
+  const x=clientes[i],d=$("#cdet");d.hidden=false;
+  d.innerHTML=`<h2>${x.n} · ${x.d}</h2><div class="svc">${x.s.map(s=>`<div class="card"><b>${s}</b><div style="color:var(--muted);font-size:12.5px;margin:4px 0 10px">Clave cambiada ${x.cl}<br>Verificación en dos pasos: activa</div><button class="btn ghost" data-act="reset">Forzar restablecimiento</button></div>`).join("")}</div><div class="note">🔐<div>Por seguridad, aquí no se muestran contraseñas. Un restablecimiento envía un enlace temporal al contacto autorizado: <b style="color:var(--ink)">${x.c}</b>.</div></div>`;
+  d.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function drawSol(){
+  const f=$("#flt").value,list=sol.map((x,i)=>({x,i})).filter(({x})=>f==="todas"||x.e===f);
+  $("#rtb").innerHTML=list.length?list.map(({x,i})=>`<tr><td><b>${x.c}</b></td><td>${x.t}</td><td>${x.r}</td><td><span class="tag ${cls[x.e]}">${x.e}</span></td><td style="text-align:right">${x.e==="Nueva"?`<button class="btn" data-i="${i}" data-to="En proceso">Tomar caso</button>`:x.e==="En proceso"?`<button class="btn" data-i="${i}" data-to="Resuelta">Marcar resuelta</button>`:""}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">No hay solicitudes con este estado.</td></tr>`;
+  pend();
+}
+function drawAud(){
+  $("#aud").innerHTML=aud.map(a=>`<div class="row"><div class="ic">🕘</div><div class="grow"><b>${a[1]}</b><span>${a[0]} · ${a[2]} · ${a[4]}</span></div><span style="color:var(--muted)">${a[3]}</span></div>`).join("");
+}
+
+$("#nav").addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
+  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.v));
+});
+$("#q").addEventListener("input",drawClientes);
+$("#ctb").addEventListener("click",e=>{const r=e.target.closest("tr[data-i]");if(r)showCliente(+r.dataset.i)});
+$("#cdet").addEventListener("click",e=>{if(e.target.dataset.act==="reset"){e.target.textContent="Enlace enviado ✓";e.target.disabled=true}});
+$("#flt").addEventListener("change",drawSol);
+$("#rtb").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-i]");if(!b)return;
+  const s=sol[+b.dataset.i];s.e=b.dataset.to;if(s.r==="Sin asignar")s.r="Sofía M.";
+  aud.unshift(["Sofía M.",`${s.e==="Resuelta"?"Resolvió":"Tomó"} solicitud: ${s.t}`,s.c,new Date().toTimeString().slice(0,5),"Oficina"]);
+  drawSol();drawAud();
+});
+drawClientes();drawSol();drawAud();
+</script>
+</body>
+</html>
