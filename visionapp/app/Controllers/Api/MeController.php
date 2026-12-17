@@ -32,10 +32,11 @@ class MeController extends BaseController
         }
 
         return $this->response->setJSON([
-            'ok'            => true,
-            'email'         => $auth['email'],
-            'domains_count' => count($auth['domain_ids']),
-            'name'          => $name,
+            'ok'                   => true,
+            'email'                => $auth['email'],
+            'domains_count'        => count($auth['domain_ids']),
+            'name'                 => $name,
+            'must_change_password' => AuthContext::mustChangePassword(),
         ]);
     }
 }

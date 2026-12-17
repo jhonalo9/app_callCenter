@@ -12,7 +12,7 @@
 
     <label class="field" for="whatsapp-text">Mensaje para WhatsApp</label>
     <textarea id="whatsapp-text" class="copy-area" readonly><?= esc((string) $whatsappText) ?></textarea>
-    <button class="btn btn-secondary btn-small" type="button" style="margin-top:8px;" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('whatsapp-text').value)">Copiar mensaje</button>
+    <?= view('admin/partials/whatsapp_send', ['whatsappPhones' => $whatsappPhones ?? []]) ?>
   </div>
 
   <div>

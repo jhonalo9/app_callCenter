@@ -12,9 +12,7 @@
     <div class="temp-pass"><?= esc((string) $tempPass) ?></div>
     <?php if (! empty($whatsappText)): ?>
       <textarea class="copy-area" id="whatsapp-text" readonly><?= esc((string) $whatsappText) ?></textarea>
-      <div style="margin-top:10px;">
-        <button class="btn btn-secondary btn-small" type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('whatsapp-text').value)">Copiar mensaje para WhatsApp</button>
-      </div>
+      <?= view('admin/partials/whatsapp_send', ['whatsappPhones' => $whatsappPhones ?? []]) ?>
     <?php endif; ?>
   </div>
 <?php endif; ?>

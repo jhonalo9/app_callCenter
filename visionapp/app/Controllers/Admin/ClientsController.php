@@ -273,13 +273,8 @@ class ClientsController extends BaseAdminController
             throw new \RuntimeException($message);
         }
 
-        $whatsappText = implode("\n", [
-            'Hola ' . $clientName . ', te compartimos la app de ViaComunicativa.',
-            'Instala el APK y accede con:',
-            'Usuario: ' . implode(' o ', $identifiers),
-            'Contraseña temporal: ' . $appPassword,
-            'Al ingresar, cambia tu contraseña.',
-        ]);
+        $whatsappText = buildAccountAccessMessage($clientName, $identifiers, $appPassword);
+        $whatsappPhones = whatsappPhoneOptions(array_merge([$phone], $identifiers));
 
         return [
             'siteId'          => $siteId,
@@ -296,6 +291,7 @@ class ClientsController extends BaseAdminController
             'syncStatus'      => $syncStatus,
             'syncError'       => $syncError,
             'whatsappText'    => $whatsappText,
+            'whatsappPhones'  => $whatsappPhones,
         ];
     }
 

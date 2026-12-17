@@ -139,9 +139,10 @@ class AccountsController extends BaseAdminController
             'isActive'    => true,
             'sites'       => $sites,
             'error'       => $error,
-            'success'     => null,
-            'tempPass'    => null,
-            'whatsappText'=> null,
+            'success'        => null,
+            'tempPass'       => null,
+            'whatsappText'   => null,
+            'whatsappPhones' => [],
         ], 'Crear cuenta');
     }
 
@@ -204,16 +205,22 @@ class AccountsController extends BaseAdminController
             $siteIds     = $service->getSiteIds($id);
         }
 
-        $whatsappText = null;
+        $whatsappText   = null;
+        $whatsappPhones = [];
         if ($tempPass !== null && $tempPass !== '') {
-            $lines = [
-                'Hola, te compartimos la app de ViaComunicativa.',
-                'Instala el APK y accede con:',
-                'Usuario: ' . implode(' o ', $identifiers),
-                'Contraseña temporal: ' . $tempPass,
-                'Al ingresar, cambia tu contraseña.',
-            ];
-            $whatsappText = implode("\n", $lines);
+            $whatsappText = buildAccountAccessMessage((string) ($account['display_name'] ?? ''), $identifiers, (string) $tempPass);
+
+            $siteIdLookup = array_map('intval', $siteIds);
+            $phoneSources = $identifiers;
+            foreach ($sites as $site) {
+                if (! in_array((int) $site['id'], $siteIdLookup, true)) {
+                    continue;
+                }
+                $phoneSources[] = $site['phone'] ?? null;
+                $phoneSources[] = $site['update_phone'] ?? null;
+                $phoneSources[] = $site['last_whatsapp_recipient'] ?? null;
+            }
+            $whatsappPhones = whatsappPhoneOptions($phoneSources);
         }
 
         return $this->render('admin/accounts/form', [
@@ -229,8 +236,29 @@ class AccountsController extends BaseAdminController
             'success'           => $success,
             'tempPass'          => $tempPass,
             'whatsappText'      => $whatsappText,
+            'whatsappPhones'    => $whatsappPhones,
             'cpanelConnections' => $this->cpanelConnectionsForAccount($id),
         ], 'Editar cuenta');
+    }
+
+    public function delete(int $id): \CodeIgniter\HTTP\RedirectResponse
+    {
+        $service = new AccountService();
+        $account = $service->findById($id);
+
+        if ($account === null) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $db = Database::connect('viacomunicativa');
+        $db->table('accounts')->where('id', $id)->delete();
+
+        session()->setFlashdata(
+            'success',
+            'Cuenta eliminada correctamente. Sus sitios no fueron eliminados; la cuenta cPanel/WHM en el servidor tampoco fue eliminada.'
+        );
+
+        return redirect()->to('/admin/accounts');
     }
 
     public function resetPassword(int $id): \CodeIgniter\HTTP\RedirectResponse
@@ -307,7 +335,7 @@ class AccountsController extends BaseAdminController
     private function sitesForForm(): array
     {
         return Database::connect('viacomunicativa')->table('sites')
-            ->select('id, domain_name, client_name, phone, contact_email')
+            ->select('id, domain_name, client_name, phone, update_phone, last_whatsapp_recipient, contact_email')
             ->orderBy('domain_key', 'ASC')
             ->get()
             ->getResultArray();

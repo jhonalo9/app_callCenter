@@ -37,7 +37,15 @@
             <td><?= ((bool) $account['is_active']) ? '<span class="badge badge-green">Activa</span>' : '<span class="badge badge-red">Inactiva</span>' ?></td>
             <td><?= ((bool) $account['must_change_password']) ? '<span class="badge badge-amber">Temporal</span>' : '<span class="badge badge-green">Personal</span>' ?></td>
             <td><?= esc((string) ($account['last_login_at'] ?? 'Nunca')) ?></td>
-            <td><a class="btn btn-secondary btn-small" href="/admin/accounts/<?= $accountId ?>/edit">Editar</a></td>
+            <td>
+              <div class="actions">
+                <a class="btn btn-secondary btn-small" href="/admin/accounts/<?= $accountId ?>/edit">Editar</a>
+                <form method="post" action="/admin/accounts/<?= $accountId ?>/delete" style="display:inline;" onsubmit="return confirm('¿Eliminar esta cuenta? Se eliminarán sus identificadores y conexiones cPanel/WHM de la app. Los sitios y la cuenta cPanel real no se eliminarán.');">
+                  <?= csrf_field() ?>
+                  <button class="btn btn-danger btn-small" type="submit">Eliminar</button>
+                </form>
+              </div>
+            </td>
           </tr>
         <?php endforeach; ?>
       </tbody>

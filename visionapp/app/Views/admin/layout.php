@@ -10,6 +10,8 @@ $navItems = [
     ['href' => '/admin/accounts', 'label' => 'Cuentas', 'prefixes' => ['/admin/accounts', '/admin/cpanel']],
     ['href' => '/admin/sites', 'label' => 'Sitios', 'prefixes' => ['/admin/sites']],
     ['href' => '/admin/whm', 'label' => 'WHM', 'prefixes' => ['/admin/whm']],
+   
+  
 ];
 
 $isNavActive = static function (array $item) use ($currentPath): bool {

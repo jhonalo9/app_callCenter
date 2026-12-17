@@ -5,6 +5,10 @@ use CodeIgniter\Router\RouteCollection;
 /** @var RouteCollection $routes */
 $routes->get('/', 'Home::index');
 
+$routes->get('clientes', 'PortalController::index');
+$routes->get('clientes/panel', 'PortalController::panel');
+$routes->get('descargar-apk', 'PortalController::downloadApk');
+
 $routes->group('api', ['namespace' => 'App\Controllers\Api', 'filter' => 'cors'], static function (RouteCollection $routes): void {
     $routes->post('auth/login', 'AuthController::login');
     $routes->options('auth/login', 'AuthController::options');
@@ -59,6 +63,7 @@ $routes->group('admin', ['namespace' => 'App\Controllers\Admin'], static functio
         $routes->get('accounts/(:num)/edit', 'AccountsController::edit/$1');
         $routes->post('accounts/(:num)/edit', 'AccountsController::edit/$1', ['filter' => 'csrf']);
         $routes->post('accounts/(:num)/reset-password', 'AccountsController::resetPassword/$1', ['filter' => 'csrf']);
+        $routes->post('accounts/(:num)/delete', 'AccountsController::delete/$1', ['filter' => 'csrf']);
 
         $routes->get('accounts/(:num)/cpanel/create', 'CpanelController::create/$1');
         $routes->post('accounts/(:num)/cpanel/create', 'CpanelController::create/$1', ['filter' => 'csrf']);

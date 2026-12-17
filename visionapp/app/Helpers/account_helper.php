@@ -89,6 +89,51 @@ if (! function_exists('extractEmailsFromText')) {
     }
 }
 
+if (! function_exists('whatsappPhoneOptions')) {
+    /**
+     * @param list<string|null> $rawValues
+     *
+     * @return list<string>
+     */
+    function whatsappPhoneOptions(array $rawValues): array
+    {
+        $phones = [];
+
+        foreach ($rawValues as $raw) {
+            foreach (phoneCandidates(is_string($raw) ? $raw : null) as $phone) {
+                if (! in_array($phone, $phones, true)) {
+                    $phones[] = $phone;
+                }
+            }
+        }
+
+        return $phones;
+    }
+}
+
+if (! function_exists('buildAccountAccessMessage')) {
+    /**
+     * @param list<string> $identifiers
+     */
+    function buildAccountAccessMessage(string $clientName, array $identifiers, string $tempPassword): string
+    {
+        $baseUrl  = rtrim((string) config('App')->baseURL, '/');
+        $apkUrl   = $baseUrl . '/descargar-apk';
+        $greeting = trim($clientName) !== ''
+            ? 'Hola ' . trim($clientName) . ', te compartimos la app de ViaComunicativa.'
+            : 'Hola, te compartimos la app de ViaComunicativa.';
+
+        return implode("\n", [
+            $greeting,
+            'Descarga la app aquí: ' . $apkUrl,
+            'Instala el APK y accede con:',
+            'Usuario: ' . implode(' o ', $identifiers),
+            'Contraseña temporal: ' . $tempPassword,
+            'Al ingresar, cambia tu contraseña.',
+        ]);
+    }
+}
+
 if (! function_exists('generateTemporaryPassword')) {
     function generateTemporaryPassword(int $length = 10): string
     {
