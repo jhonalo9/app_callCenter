@@ -86,8 +86,10 @@ void main() {
     expect(documentXml, contains('Información del sitio web'));
     expect(documentXml, contains('ejemplo.com'));
     expect(documentXml, contains('Cliente &amp; Asociados'));
-    expect(documentXml, contains('Servicio'));
-    expect(documentXml, contains('Hosting'));
+    expect(documentXml, isNot(contains('Precio')));
+    expect(documentXml, isNot(contains('Notas del dominio')));
+    expect(documentXml, isNot(contains('Notas de actualización')));
+    expect(documentXml, isNot(contains('>Servicios<')));
     expect(documentXml, contains('cPanel / Hosting real'));
     expect(documentXml, contains('Dominios en cPanel'));
     expect(documentXml, contains('info@ejemplo.com'));

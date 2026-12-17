@@ -363,42 +363,6 @@ String _docSection(String title, List<List<String>> rows) {
   return '$heading$table${_docParagraph('', after: 80)}';
 }
 
-String _docServices(List<Service> services) {
-  final rows = <List<String>>[
-    ['Servicio', 'Detalle', 'Estado'],
-  ];
-
-  for (final service in services) {
-    rows.add([
-      service.name,
-      _docValue(service.provider),
-      service.active ? 'Activo' : 'Inactivo',
-    ]);
-  }
-
-  if (services.isEmpty) {
-    rows.add(['—', 'Sin servicios registrados', '—']);
-  }
-
-  const widths = [2400, 4638, 2600];
-  final table = StringBuffer(
-    '<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>'
-    '${_docTableBorders()}</w:tblPr>'
-    '<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="4638"/>'
-    '<w:gridCol w:w="2600"/></w:tblGrid>',
-  );
-  for (var i = 0; i < rows.length; i++) {
-    table.write(_docTableRow(rows[i], widths, header: i == 0));
-  }
-  table.write('</w:tbl>');
-  final heading = _docParagraph(
-    _docRuns('Servicios', bold: true, size: 22, color: '1E40AF'),
-    before: 220,
-    after: 70,
-  );
-  return '$heading$table${_docParagraph('', after: 80)}';
-}
-
 Map<String, dynamic>? _asMap(Object? value) {
   if (value is Map) return Map<String, dynamic>.from(value);
   return null;
@@ -690,7 +654,6 @@ List<int> buildSiteDocxBytes(Site site, {List<int>? logoBytes}) {
       ['Sitio en línea', _docValue(data['online'])],
       ['Mantenimiento', _docValue(data['maintenance_status'])],
       ['Renovación automática', _docValue(data['auto_renew'])],
-      ['Precio', _docValue(data['price'])],
       ['Último contacto', _docDate(data['last_contact'])],
       ['Actualizado', _docDate(data['updated_at'])],
     ]),
@@ -733,13 +696,6 @@ List<int> buildSiteDocxBytes(Site site, {List<int>? logoBytes}) {
       ['Actualizado', _docDate(monitoring['updated_at'])],
     ]),
   );
-  body.write(
-    _docSection('Notas', [
-      ['Notas del dominio', _docValue(data['domain_notes'])],
-      ['Notas de actualización', _docValue(data['update_notes'])],
-    ]),
-  );
-  body.write(_docServices(site.services));
   body.write(_docCpanel(data));
 
   final documentXml =
